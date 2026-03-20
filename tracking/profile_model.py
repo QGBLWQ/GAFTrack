@@ -20,7 +20,7 @@ def parse_args():
     """
     parser = argparse.ArgumentParser(description='Parse args for training')
     # for train
-    parser.add_argument('--script', type=str, default='mplt_track', choices=['mplt_track'],
+    parser.add_argument('--script', type=str, default='gaftrack', choices=['gaftrack'],
                         help='training script name')
     parser.add_argument('--config', type=str, default='vitb_256_mae_ce_32x4_ep300', help='yaml configure file name')
     args = parser.parse_args()
@@ -104,9 +104,9 @@ if __name__ == "__main__":
     z_sz = cfg.TEST.TEMPLATE_SIZE
     x_sz = cfg.TEST.SEARCH_SIZE
 
-    if args.script == "mplt_track":
+    if args.script == "gaftrack":
         model_module = importlib.import_module('lib.models')
-        model_constructor = model_module.build_mplt_track
+        model_constructor = model_module.build_gaftrack
         model = model_constructor(cfg, training=False)
         # get the template and search
         template = torch.randn(bs, 3, z_sz, z_sz)

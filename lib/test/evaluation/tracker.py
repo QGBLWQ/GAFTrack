@@ -80,7 +80,7 @@ class Tracker:
         # run_id = int(run_id)
         if run_id is None:
             run_id = params.cfg.TEST.EPOCH
-        params.checkpoint = os.path.join(env_settings().save_dir, "%s/checkpoints/train/mplt_track/%s/MPLTTrack_ep%04d.pth.tar" %
+        params.checkpoint = os.path.join(env_settings().save_dir, "%s/checkpoints/train/gaftrack/%s/GAFTrack_ep%04d.pth.tar" %
                                      (name, name, run_id))
 
         debug_ = debug

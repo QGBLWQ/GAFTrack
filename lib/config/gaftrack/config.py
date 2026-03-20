@@ -2,7 +2,7 @@ from easydict import EasyDict as edict
 import yaml
 
 """
-Add default config for MPLTTrack.
+Default configuration for GAFTrack (RGB-T tracker with Gated Adapter Fusion).
 """
 cfg = edict()
 
@@ -16,7 +16,7 @@ cfg.MODEL.RETURN_STAGES = [2, 5, 8, 11]
 
 # MODEL.BACKBONE
 cfg.MODEL.BACKBONE = edict()
-cfg.MODEL.BACKBONE.TYPE = "vit_base_patch16_224"
+cfg.MODEL.BACKBONE.TYPE = "vit_base_patch16_224_gaf"
 cfg.MODEL.BACKBONE.STRIDE = 16
 cfg.MODEL.BACKBONE.MID_PE = False
 cfg.MODEL.BACKBONE.SEP_SEG = False
@@ -30,9 +30,16 @@ cfg.MODEL.BACKBONE.CE_KEEP_RATIO = []
 cfg.MODEL.BACKBONE.CE_TEMPLATE_RANGE = 'ALL'  # choose between ALL, CTR_POINT, CTR_REC, GT_BOX
 
 # RGBT.BACKBONE
-cfg.MODEL.BACKBONE.MPLT_LOC = []
+cfg.MODEL.BACKBONE.FUSION_LOC = []
 cfg.MODEL.BACKBONE.RGB_ONLY = False
 cfg.MODEL.BACKBONE.RGBT_UNSHARE = False
+
+# MODEL.GAFM
+cfg.MODEL.GAFM = edict()
+cfg.MODEL.GAFM.USE_GATE = True
+cfg.MODEL.GAFM.USE_ADAPTER = True
+cfg.MODEL.GAFM.REDUCTION = 4
+cfg.MODEL.GAFM.MIN_WEIGHT = 0.05
 
 # MODEL.HEAD
 cfg.MODEL.HEAD = edict()
@@ -61,10 +68,18 @@ cfg.TRAIN.CE_START_EPOCH = 20  # candidate elimination start epoch
 cfg.TRAIN.CE_WARM_EPOCH = 80  # candidate elimination warm up epoch
 cfg.TRAIN.DROP_PATH_RATE = 0.1  # drop path rate for ViT backbone
 
-# MPLT
-cfg.TRAIN.MPLT_DROP_RATE = 0.  # dropout rate for TransformerDecoderLayer
-cfg.TRAIN.MPLT_DROP_PATH = []  # drop_path rate for MPLT Attention_st
+# GAFTrack training params
+cfg.TRAIN.GAF_DROP_RATE = 0.  # dropout rate for TransformerDecoderLayer
+cfg.TRAIN.GAF_DROP_PATH = []  # drop_path rates for GAFTrack attention layers
 cfg.TRAIN.SOT_PRETRAIN = False  # SOT pretraining with shared backbones
+
+# GAFM auxiliary losses
+cfg.TRAIN.GATE_CONTRAST_WEIGHT = 0.5
+cfg.TRAIN.GATE_ENTROPY_WEIGHT = 0.05
+cfg.TRAIN.GATE_BALANCE_WEIGHT = 0.5
+cfg.TRAIN.GATE_CONTRAST_MARGIN = 0.05
+cfg.TRAIN.GATE_CONTRAST_NOISE_STD = 0.3
+cfg.TRAIN.GATE_CONTRAST_DROP_PROB = 0.15
 
 # TRAIN.SCHEDULER
 cfg.TRAIN.SCHEDULER = edict()

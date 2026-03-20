@@ -7,7 +7,7 @@ from lib.test.evaluation import get_dataset, trackerlist
 import argparse
 
 parser = argparse.ArgumentParser(description='Run tracker on sequence or dataset.')
-parser.add_argument('--tracker_name', default='mplt_track')
+parser.add_argument('--tracker_name', default='gaftrack')
 parser.add_argument('--tracker_param', type=str, help='Name of config file.')
 parser.add_argument('--dataset_name', type=str, help='Name of config file.')
 parser.add_argument('--runid', type=int, default=None, help='The run id.')
@@ -41,7 +41,7 @@ dataset_name = args.dataset_name
                             
 # trackers.extend(trackerlist(name='ostrack', parameter_name='vitb_384_mae_ce_32x4_ep300', dataset_name=dataset_name,
 #                             run_ids=None, display_name='OSTrack384'))
-"""mplt_track"""
+"""gaftrack"""
 trackers.extend(trackerlist(name=args.tracker_name, parameter_name=args.tracker_param, dataset_name=dataset_name,
                             run_ids=args.runid, display_name=args.tracker_param))
 

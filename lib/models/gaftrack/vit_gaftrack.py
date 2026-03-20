@@ -34,38 +34,8 @@ from timm.models.registry import register_model
 from fvcore.nn import FlopCountAnalysis, parameter_count_table
 
 from lib.models.layers.patch_embed import PatchEmbed
-from lib.models.mplt_track.base_backbone import BaseBackbone
-from lib.models.mplt_track.utils import combine_tokens, recover_tokens
-from lib.models.mplt_track.utils import token2feature, feature2token
-
-
-
-class Fovea(nn.Module):
-
-    def __init__(self, smooth=False):
-        super().__init__()
-
-        self.softmax = nn.Softmax(dim=-1)
-
-        self.smooth = smooth
-        if smooth:
-            self.smooth = nn.Parameter(torch.zeros(1) + 10.0)
-
-    def forward(self, x):
-        '''
-            x: [batch_size, features, k]
-        '''
-        b, c, h, w = x.shape
-        x = x.contiguous().view(b, c, h*w)
-
-        if self.smooth:
-            mask = self.softmax(x * self.smooth)
-        else:
-            mask = self.softmax(x)
-        output = mask * x
-        output = output.contiguous().view(b, c, h, w)
-
-        return output
+from lib.models.gaftrack.base_backbone import BaseBackbone
+from lib.models.gaftrack.utils import combine_tokens, recover_tokens
 
 
 class Attention(nn.Module):
@@ -98,147 +68,6 @@ class Attention(nn.Module):
         return x
 
 
-class Prompt_block(nn.Module, ):
-    def __init__(self, inplanes=None, hide_channel=None, smooth=False):
-        super(Prompt_block, self).__init__()
-        self.conv0_0 = nn.Conv2d(in_channels=inplanes, out_channels=hide_channel, kernel_size=1, stride=1, padding=0)
-        self.conv0_1 = nn.Conv2d(in_channels=inplanes, out_channels=hide_channel, kernel_size=1, stride=1, padding=0)
-        self.conv0_2 = nn.Conv2d(in_channels=inplanes, out_channels=hide_channel, kernel_size=1, stride=1, padding=0)
-        self.conv1x1 = nn.Conv2d(in_channels=hide_channel, out_channels=inplanes, kernel_size=1, stride=1, padding=0)
-        self.fovea = Fovea(smooth=smooth)
-
-        for p in self.parameters():
-            if p.dim() > 1:
-                nn.init.xavier_uniform_(p)
-
-    def forward(self, x):
-        """ Forward pass with input x. """
-        B, C, W, H = x.shape
-        x0 = x[:, 0:int(C/3), :, :].contiguous()
-        x0 = self.conv0_0(x0)
-        x1 = x[:, int(C/3):int(2*C/3), :, :].contiguous()
-        x1 = self.conv0_1(x1)
-        x2 = x[:, int(2*C / 3):, :, :].contiguous()
-        x2 = self.conv0_2(x2)
-        x0 = self.fovea(x0) + x1 + x2
-
-        return self.conv1x1(x0)
-
-class Prompt_block_init(nn.Module, ):
-    def __init__(self, inplanes=None, hide_channel=None, smooth=False):
-        super(Prompt_block_init, self).__init__()
-        self.conv0_0 = nn.Conv2d(in_channels=inplanes, out_channels=hide_channel, kernel_size=1, stride=1, padding=0)
-        self.conv0_1 = nn.Conv2d(in_channels=inplanes, out_channels=hide_channel, kernel_size=1, stride=1, padding=0)
-        self.conv1x1 = nn.Conv2d(in_channels=hide_channel, out_channels=inplanes, kernel_size=1, stride=1, padding=0)
-        self.fovea = Fovea(smooth=smooth)
-
-        for p in self.parameters():
-            if p.dim() > 1:
-                nn.init.xavier_uniform_(p)
-
-    def forward(self, x):
-        """ Forward pass with input x. """
-        B, C, W, H = x.shape
-        x0 = x[:, 0:int(C/2), :, :].contiguous()
-        x0 = self.conv0_0(x0)
-        x1 = x[:, int(C/2):, :, :].contiguous()
-        x1 = self.conv0_1(x1)
-        x0 = self.fovea(x0) + x1
-        return self.conv1x1(x0)
-
-
-class SpatialAttention(nn.Module):
-    def __init__(self, in_planes, ratio=8):
-        """
-        第一层全连接层神经元个数较少，因此需要一个比例系数ratio进行缩放
-        """
-        super(SpatialAttention, self).__init__()
-        self.avg_pool = nn.AdaptiveAvgPool2d(1)
-        self.max_pool = nn.AdaptiveMaxPool2d(1)
-
-        """
-        self.fc = nn.Sequential(
-            nn.Linear(channel, channel // ratio, False),
-            nn.ReLU(),
-            nn.Linear(channel // ratio, channel, False)
-        )
-        """
-        # 利用1x1卷积代替全连接
-        self.fc1 = nn.Conv2d(in_planes, in_planes // ratio, 1, bias=False)
-        self.relu1 = nn.ReLU()
-        self.fc2 = nn.Conv2d(in_planes // ratio, in_planes, 1, bias=False)
-        self.sigmoid = nn.Sigmoid()
-
-    def forward(self, x):
-        avg_out = self.fc2(self.relu1(self.fc1(self.avg_pool(x))))
-        max_out = self.fc2(self.relu1(self.fc1(self.max_pool(x))))
-        out = avg_out + max_out
-        return self.sigmoid(out)
-
-
-class TokenAttention(nn.Module):
-    def __init__(self, kernel_size=7):
-        super(TokenAttention, self).__init__()
-
-        assert kernel_size in (3, 7), 'kernel size must be 3 or 7'
-        padding = 3 if kernel_size == 7 else 1
-        self.conv1 = nn.Conv2d(2, 1, kernel_size, padding=padding, bias=False)
-        self.sigmoid = nn.Sigmoid()
-
-    def forward(self, x):
-        avg_out = torch.mean(x, dim=1, keepdim=True)
-        max_out, _ = torch.max(x, dim=1, keepdim=True)
-        x = torch.cat([avg_out, max_out], dim=1)
-        x = self.conv1(x)
-        return self.sigmoid(x)
-
-
-class Prompt_cbam_block(nn.Module):
-    def __init__(self, channel, ratio=8, kernel_size=7, smooth=True):
-        super(Prompt_cbam_block, self).__init__()
-        self.spatialattention0 = SpatialAttention(channel, ratio=ratio)
-        self.tokenattention0 = TokenAttention(kernel_size=kernel_size)
-        self.spatialattention1 = SpatialAttention(channel, ratio=ratio)
-        self.tokenattention1 = TokenAttention(kernel_size=kernel_size)
-        self.spatialattention2 = SpatialAttention(channel, ratio=ratio)
-        self.tokenattention2 = TokenAttention(kernel_size=kernel_size)
-        self.fovea = Fovea(smooth=smooth)
-
-    def forward(self, x):
-        B, C, W, H = x.shape
-        x0 = x[:, 0:int(C / 3), :, :].contiguous()
-        x1 = x[:, int(C / 3):int(2*C / 3), :, :].contiguous()
-        x2 = x[:, int(2*C / 3):, :, :].contiguous()
-        x0 = x0 * self.spatialattention0(x0)
-        x0 = x0 * self.tokenattention0(x0)
-        x1 = x1 * self.spatialattention1(x1)
-        x1 = x1 * self.tokenattention1(x1)
-        x2 = x2 * self.spatialattention1(x2)
-        x2 = x2 * self.tokenattention2(x2)
-        x0 = self.fovea(x0) + x1 + x2
-        return x0
-
-class Prompt_cbam_block_init(nn.Module):
-    def __init__(self, channel, ratio=8, kernel_size=7, smooth=True):
-        super(Prompt_cbam_block_init, self).__init__()
-        self.spatialattention0 = SpatialAttention(channel, ratio=ratio)
-        self.tokenattention0 = TokenAttention(kernel_size=kernel_size)
-        self.spatialattention1 = SpatialAttention(channel, ratio=ratio)
-        self.tokenattention1 = TokenAttention(kernel_size=kernel_size)
-        self.fovea = Fovea(smooth=smooth)
-
-    def forward(self, x):
-        B, C, W, H = x.shape
-        x0 = x[:, 0:int(C / 2), :, :].contiguous()
-        x1 = x[:, int(C / 2):, :, :].contiguous()
-        x0 = x0 * self.spatialattention0(x0)
-        x0 = x0 * self.tokenattention0(x0)
-        x1 = x1 * self.spatialattention1(x1)
-        x1 = x1 * self.tokenattention1(x1)
-        x0 = self.fovea(x0) + x1
-        return x0
-
-
 class Block(nn.Module):
 
     def __init__(self, dim, num_heads, mlp_ratio=4., qkv_bias=False, drop=0., attn_drop=0.,
@@ -264,7 +93,7 @@ class Block(nn.Module):
             return x
 
 
-class VisionTransformerMPLT(BaseBackbone):
+class VisionTransformerGAF(BaseBackbone):
     """ Vision Transformer
     A PyTorch impl of : `An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale`
         - https://arxiv.org/abs/2010.11929
@@ -276,7 +105,7 @@ class VisionTransformerMPLT(BaseBackbone):
                  num_heads=12, mlp_ratio=4., qkv_bias=True, representation_size=None, distilled=False,
                  drop_rate=0., attn_drop_rate=0., drop_path_rate=0., embed_layer=PatchEmbed, norm_layer=None,
                  act_layer=None, weight_init='',
-                 mplt_loc=None, mplt_drop_path=None):
+                 fusion_loc=None, gaf_drop_path=None):
         """
         Args:
             img_size (int, tuple): input image size
@@ -315,25 +144,6 @@ class VisionTransformerMPLT(BaseBackbone):
         self.pos_embed = nn.Parameter(torch.zeros(1, num_patches + self.num_tokens, embed_dim))
         self.pos_drop = nn.Dropout(p=drop_rate)
 
-        prompt_blocks = []
-        prompt_blocks_rev = []
-        block_nums = depth
-        for i in range(block_nums):
-            prompt_blocks.append(Prompt_cbam_block(channel=embed_dim, ratio=8, kernel_size=7, smooth=True))
-            prompt_blocks_rev.append(Prompt_cbam_block(channel=embed_dim, ratio=8, kernel_size=7, smooth=True))
-        self.prompt_blocks = nn.Sequential(*prompt_blocks)
-        self.prompt_blocks_rev = nn.Sequential(*prompt_blocks_rev)
-        self.prompt_blocks_init = Prompt_cbam_block_init(channel=embed_dim, ratio=8, kernel_size=7, smooth=True)
-        self.prompt_blocks_init_rev = Prompt_cbam_block_init(channel=embed_dim, ratio=8, kernel_size=7, smooth=True)
-
-        prompt_norms = []
-        prompt_norms_rev = []
-        for i in range(block_nums):
-            prompt_norms.append(norm_layer(embed_dim))
-            prompt_norms_rev.append(norm_layer(embed_dim))
-        self.prompt_norms = nn.Sequential(*prompt_norms)
-        self.prompt_norms_rev = nn.Sequential(*prompt_norms_rev)
-
         dpr = [x.item() for x in torch.linspace(0, drop_path_rate, depth)]  # stochastic depth decay rule
         self.blocks = nn.Sequential(*[
             Block(
@@ -351,111 +161,33 @@ class VisionTransformerMPLT(BaseBackbone):
         z_v = self.patch_embed(z[0])
         x_i = self.patch_embed(x[1])
         z_i = self.patch_embed(z[1])
-        z_feat_rgb = token2feature(self.prompt_norms[0](z_v))
-        x_feat_rgb = token2feature(self.prompt_norms[0](x_v))
-        z_dte_feat = token2feature(self.prompt_norms[0](z_i))
-        x_dte_feat = token2feature(self.prompt_norms[0](x_i))
-        z_feat = torch.cat([z_feat_rgb, z_dte_feat], dim=1)
-        x_feat = torch.cat([x_feat_rgb, x_dte_feat], dim=1)
-        z_feat_rev = torch.cat([z_dte_feat, z_feat_rgb], dim=1)
-        x_feat_rev = torch.cat([x_dte_feat, x_feat_rgb], dim=1)
-        z_feat = self.prompt_blocks_init(z_feat)
-        x_feat = self.prompt_blocks_init(x_feat)
-        x_feat_rev = self.prompt_blocks_init_rev(x_feat_rev)
-        z_feat_rev = self.prompt_blocks_init_rev(z_feat_rev)
-        z_tokens = feature2token(z_feat)
-        x_tokens = feature2token(x_feat)
-        z_tokens_rev = feature2token(z_feat_rev)
-        x_tokens_rev = feature2token(x_feat_rev)
-        z_prompted, x_prompted = z_tokens, x_tokens
-        z_prompted_rev, x_prompted_rev = z_tokens_rev, x_tokens_rev
-        z_v = z_v + z_tokens
-        x_v = x_v + x_tokens
-        z_i = z_i + z_tokens_rev
-        x_i = x_i + x_tokens_rev
+
         if self.add_cls_token:
             cls_tokens = self.cls_token.expand(B, -1, -1)
             cls_tokens = cls_tokens + self.cls_pos_embed
 
-        # Visible and infrared data share the positional encoding and other parameters in ViT
         z_v += self.pos_embed_z
         x_v += self.pos_embed_x
-
         z_i += self.pos_embed_z
         x_i += self.pos_embed_x
-
-
-        if self.add_sep_seg:
-            x += self.search_segment_pos_embed
-            z += self.template_segment_pos_embed
 
         x_v = combine_tokens(z_v, x_v, mode=self.cat_mode)
         x_i = combine_tokens(z_i, x_i, mode=self.cat_mode)
 
-        if self.add_cls_token:
-            x = torch.cat([cls_tokens, x], dim=1)
-
         x_v = self.pos_drop(x_v)
         x_i = self.pos_drop(x_i)
 
-
         lens_z = self.pos_embed_z.shape[1]
         lens_x = self.pos_embed_x.shape[1]
-        # lens_z = 64
-        # lens_x = 256
-        
-        mplt_index = 0
-        for i, blk in enumerate(self.blocks):
-            if i >= 1:
-                # prompt
-                x_ori = x_v
-                x_ori_rev = x_i
-                x_v = self.prompt_norms[i - 1](x_v)  # todo
-                x_i = self.prompt_norms_rev[i - 1](x_i)  # todo
-                z_tokens = x_v[:, :lens_z, :]
-                x_tokens = x_v[:, lens_z:, :]
-                z_tokens_rev = x_i[:, :lens_z, :]
-                x_tokens_rev = x_i[:, lens_z:, :]
-                z_feat_rgb = token2feature(z_tokens)
-                x_feat_rgb = token2feature(x_tokens)
-                z_feat_rev = token2feature(z_tokens_rev)
-                x_feat_rev = token2feature(x_tokens_rev)
 
-                z_prompted = self.prompt_norms[i](z_prompted)
-                x_prompted = self.prompt_norms[i](x_prompted)
-                z_prompted_rev = self.prompt_norms_rev[i](z_prompted_rev)
-                x_prompted_rev = self.prompt_norms_rev[i](x_prompted_rev)
-                z_prompt_feat = token2feature(z_prompted)
-                x_prompt_feat = token2feature(x_prompted)
-                z_prompt_feat_rev = token2feature(z_prompted_rev)
-                x_prompt_feat_rev = token2feature(x_prompted_rev)
-
-                z_feat = torch.cat([z_feat_rgb, z_prompt_feat, z_feat_rev], dim=1)
-                x_feat = torch.cat([x_feat_rgb, x_prompt_feat, x_feat_rev], dim=1)
-                z_feat_rev = torch.cat([z_feat_rev, z_prompt_feat_rev, z_feat_rgb], dim=1)
-                x_feat_rev = torch.cat([x_feat_rev, x_prompt_feat_rev, x_feat_rgb], dim=1)
-                z_feat = self.prompt_blocks[i](z_feat)
-                x_feat = self.prompt_blocks[i](x_feat)
-                z_feat_rev = self.prompt_blocks_rev[i](z_feat_rev)
-                x_feat_rev = self.prompt_blocks_rev[i](x_feat_rev)
-
-                z_v = feature2token(z_feat)
-                x_v = feature2token(x_feat)
-                z_i = feature2token(z_feat_rev)
-                x_i = feature2token(x_feat_rev)
-                z_prompted, x_prompted = z_v, x_v
-                z_prompted_rev, x_prompted_rev = z_i, x_i
-                x_v = combine_tokens(z_v, x_v, mode=self.cat_mode)
-                x_i = combine_tokens(z_i, x_i, mode=self.cat_mode)
-                x_v = x_ori + x_v
-                x_i = x_ori_rev + x_i
+        for blk in self.blocks:
             x_v = blk(x_v)
             x_i = blk(x_i)
 
         x_v = recover_tokens(x_v, lens_z, lens_x, mode=self.cat_mode)
         x_i = recover_tokens(x_i, lens_z, lens_x, mode=self.cat_mode)
         x = torch.cat([x_v, x_i], dim=1)
-        
+
         aux_dict = {"attn": None}
         return self.norm(x), aux_dict
 
@@ -533,7 +265,7 @@ def _init_vit_weights(module: nn.Module, name: str = '', head_bias: float = 0., 
 
 
 @torch.no_grad()
-def _load_weights(model: VisionTransformerMPLT, checkpoint_path: str, prefix: str = ''):
+def _load_weights(model: VisionTransformerGAF, checkpoint_path: str, prefix: str = ''):
     """ Load weights from .npz checkpoints for official Google Brain Flax implementation
     """
     import numpy as np
@@ -657,7 +389,7 @@ def _create_vision_transformer(variant, pretrained=False, default_cfg=None, **kw
     if kwargs.get('features_only', None):
         raise RuntimeError('features_only not implemented for Vision Transformer models.')
 
-    model = VisionTransformerMPLT(**kwargs)
+    model = VisionTransformerGAF(**kwargs)
     # tensor = ([torch.rand(1, 3, 128, 128),torch.rand(1, 3, 128, 128)],
     #           [torch.rand(1, 3, 256, 256), torch.rand(1, 3, 256, 256), torch.rand(1, 3, 256, 256), torch.rand(1, 3, 256, 256)])
     # flops = FlopCountAnalysis(model, tensor)
@@ -676,9 +408,10 @@ def _create_vision_transformer(variant, pretrained=False, default_cfg=None, **kw
     return model
 
 
-def vit_base_patch16_224_mplt(pretrained=False, **kwargs):
+def vit_base_patch16_224_gaf(pretrained=False, **kwargs):
     """
-    ViT-Base model (ViT-B/16) with PointFlow between RGB and T search regions.
+    ViT-Base (ViT-B/16) dual-stream backbone for GAFTrack.
+    Processes RGB and TIR streams in parallel through shared transformer blocks.
     """
     model_kwargs = dict(
         patch_size=16, embed_dim=768, depth=12, num_heads=12, **kwargs)
@@ -686,9 +419,9 @@ def vit_base_patch16_224_mplt(pretrained=False, **kwargs):
     return model
 
 
-def vit_small_patch16_224_mplt(pretrained=False, **kwargs):
+def vit_small_patch16_224_gaf(pretrained=False, **kwargs):
     """
-    ViT-Small model (ViT-S/16) with PointFlow between RGB and T search regions.
+    ViT-Small (ViT-S/16) dual-stream backbone variant.
     """
     model_kwargs = dict(
         patch_size=16, embed_dim=384, depth=12, num_heads=6, **kwargs)
@@ -696,9 +429,9 @@ def vit_small_patch16_224_mplt(pretrained=False, **kwargs):
     return model
 
 
-def vit_tiny_patch16_224_mplt(pretrained=False, **kwargs):
+def vit_tiny_patch16_224_gaf(pretrained=False, **kwargs):
     """
-    ViT-Tiny model (ViT-S/16) with PointFlow between RGB and T search regions.
+    ViT-Tiny (ViT-T/16) dual-stream backbone variant.
     """
     model_kwargs = dict(
         patch_size=16, embed_dim=192, depth=12, num_heads=3, **kwargs)

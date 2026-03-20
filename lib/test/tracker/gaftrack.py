@@ -1,6 +1,6 @@
 import math
 
-from lib.models.mplt_track import build_mplt_track
+from lib.models.gaftrack import build_gaftrack
 from lib.test.tracker.basetracker import BaseTracker
 import torch
 
@@ -18,11 +18,17 @@ from lib.utils.box_ops import clip_box
 from lib.utils.ce_utils import generate_mask_cond
 
 
-class MPLTTrack(BaseTracker):
+class GAFTrack(BaseTracker):
     def __init__(self, params, dataset_name):
-        super(MPLTTrack, self).__init__(params)
-        network = build_mplt_track(params.cfg, training=False)
-        network.load_state_dict(torch.load(self.params.checkpoint, map_location='cpu')['net'], strict=True)
+        super(GAFTrack, self).__init__(params)
+        network = build_gaftrack(params.cfg, training=False)
+        ckpt = torch.load(self.params.checkpoint, map_location='cpu')
+        state_dict = ckpt.get('net', ckpt)
+        missing, unexpected = network.load_state_dict(state_dict, strict=False)
+        if missing:
+            print(f"[GAFTrack] Missing keys ({len(missing)}): {missing[:5]} ...")
+        if unexpected:
+            print(f"[GAFTrack] Unexpected keys ({len(unexpected)}): {unexpected[:5]} ...")
         self.cfg = params.cfg
         self.network = network.cuda()
         self.network.eval()
@@ -155,8 +161,14 @@ class MPLTTrack(BaseTracker):
             return {"target_bbox": self.state,
                     "all_boxes": all_boxes_save}
         else:
+            # gate weights for per-frame analysis
+            gate_weights = None
+            if 'gate_weights' in out_dict:
+                gw = out_dict['gate_weights'].squeeze(0).cpu().tolist()  # [rgb, tir]
+                gate_weights = gw
             return {"target_bbox": self.state[1],
-                    "best_score": max_score}
+                    "best_score": max_score,
+                    "gate_weights": gate_weights}
 
     def map_box_back(self, pred_box: list, resize_factor: float):
         cx_prev, cy_prev = self.state[1][0] + 0.5 * self.state[1][2], self.state[1][1] + 0.5 * self.state[1][3]
@@ -187,4 +199,4 @@ class MPLTTrack(BaseTracker):
 
 
 def get_tracker_class():
-    return MPLTTrack
+    return GAFTrack
