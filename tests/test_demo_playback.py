@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -12,6 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from demo.config_loader import ConfigError, load_client_config
 from demo.playback_cache import PlaybackCache, TimelineMarker, classify_difference_marker, compute_iou_xywh
 from demo.sequence_loader import SequenceResolver
 from demo.widgets import PlaybackTimeline, VideoPanel
@@ -31,6 +33,65 @@ def _get_qt_app():
     if app is None:
         app = QApplication([])
     return app
+
+
+def test_client_config_loads_difference_iou_threshold(tmp_path):
+    config_path = tmp_path / "client.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "client:",
+                '  api_base_url: "http://127.0.0.1:8010"',
+                '  dataset_root: "./data/lasher/testingset"',
+                "  compare_mode: true",
+                "  show_score: true",
+                "  show_gate_weights: true",
+                "  show_gate_curve: true",
+                "  playback_interval_ms: 40",
+                "  display_fps: 6",
+                "  initial_buffer_seconds: 0.8",
+                "  batch_size: 12",
+                "  buffer_low_watermark: 8",
+                "  buffer_high_watermark: 24",
+                "  difference_iou_threshold: 0.2",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = load_client_config(str(config_path))
+
+    assert loaded["client"]["difference_iou_threshold"] == 0.2
+
+
+def test_client_config_rejects_out_of_range_difference_threshold(tmp_path):
+    config_path = tmp_path / "client.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "client:",
+                '  api_base_url: "http://127.0.0.1:8010"',
+                '  dataset_root: "./data/lasher/testingset"',
+                "  compare_mode: true",
+                "  show_score: true",
+                "  show_gate_weights: true",
+                "  show_gate_curve: true",
+                "  playback_interval_ms: 40",
+                "  display_fps: 6",
+                "  initial_buffer_seconds: 0.8",
+                "  batch_size: 12",
+                "  buffer_low_watermark: 8",
+                "  buffer_high_watermark: 24",
+                "  difference_iou_threshold: 1.2",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError):
+        load_client_config(str(config_path))
 
 
 def test_sequence_resolver_prefers_visible_gt_before_init_and_infrared(tmp_path):

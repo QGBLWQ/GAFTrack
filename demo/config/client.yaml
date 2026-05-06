@@ -1,0 +1,16 @@
+client:
+  api_base_url: "http://127.0.0.1:8010"
+  dataset_root: "./data/lasher/testingset"
+  default_sequence: "10runone"
+  compare_mode: true
+  show_score: true
+  show_gate_weights: true
+  show_gate_curve: true
+  playback_interval_ms: 40
+  health_check_interval_ms: 3000
+  display_fps: 6
+  difference_iou_threshold: 0.2
+  initial_buffer_seconds: 0.8
+  batch_size: 12
+  buffer_low_watermark: 8
+  buffer_high_watermark: 24
