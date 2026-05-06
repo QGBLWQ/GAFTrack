@@ -15,6 +15,8 @@ if str(PROJECT_ROOT) not in sys.path:
 from demo.playback_cache import PlaybackCache, TimelineMarker, classify_difference_marker, compute_iou_xywh
 from demo.sequence_loader import SequenceResolver
 from demo.widgets import PlaybackTimeline, VideoPanel
+from PyQt5.QtCore import Qt
+from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 
@@ -447,6 +449,33 @@ def test_playback_timeline_handlers_noop_without_cached_range():
         assert scrubbed == []
         assert previewed == []
         assert committed == []
+    finally:
+        timeline.close()
+        timeline.deleteLater()
+        app.processEvents()
+
+
+def test_playback_timeline_keyboard_step_emits_preview_and_commit_signals():
+    app = _get_qt_app()
+    timeline = PlaybackTimeline()
+    try:
+        previewed = []
+        committed = []
+
+        timeline.preview_requested.connect(previewed.append)
+        timeline.seek_committed.connect(committed.append)
+        timeline.set_cached_range(3, 9)
+        timeline.resize(320, 32)
+        timeline.show()
+        timeline.setFocus()
+        app.processEvents()
+
+        QTest.keyClick(timeline, Qt.Key_Right)
+        app.processEvents()
+
+        assert timeline.value() == 4
+        assert previewed == [4]
+        assert committed == [4]
     finally:
         timeline.close()
         timeline.deleteLater()

@@ -152,6 +152,28 @@ class PlaybackTimeline(QSlider):
             self.setValue(clamped)
         self.seek_committed.emit(clamped)
 
+    def keyPressEvent(self, event) -> None:
+        previous_value = self.value()
+        super().keyPressEvent(event)
+        self._emit_non_drag_seek_if_value_changed(previous_value)
+
+    def mousePressEvent(self, event) -> None:
+        previous_value = self.value()
+        super().mousePressEvent(event)
+        if not self.isSliderDown():
+            self._emit_non_drag_seek_if_value_changed(previous_value)
+
+    def _emit_non_drag_seek_if_value_changed(self, previous_value: int) -> None:
+        if self._cached_start is None or self._cached_end is None:
+            return
+        current_value = self.clamp_to_cached_frame(self.value())
+        if current_value == previous_value:
+            return
+        if current_value != self.value():
+            self.setValue(current_value)
+        self.preview_requested.emit(current_value)
+        self.seek_committed.emit(current_value)
+
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         if not self._marker_map or self._cached_start is None or self._cached_end is None:
