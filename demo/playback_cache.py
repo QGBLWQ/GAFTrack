@@ -1,14 +1,31 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from enum import Enum
-from typing import Sequence
+from typing import Any, Sequence
+
+import cv2
+import numpy as np
 
 
 class TimelineMarker(str, Enum):
     NEUTRAL = "neutral"
     FULL_ADVANTAGE = "full_advantage"
     BASELINE_ADVANTAGE = "baseline_advantage"
+
+
+@dataclass
+class CachedFrameEntry:
+    frame_idx: int
+    full_frame_bytes: bytes
+    baseline_frame_bytes: bytes
+    full_info: Any
+    baseline_info: Any
+    marker: TimelineMarker
+    iou_full: float | None = None
+    iou_baseline: float | None = None
+    delta_iou: float | None = None
 
 
 def classify_difference_marker(delta_iou: float | None, threshold: float) -> TimelineMarker:
@@ -51,3 +68,92 @@ def compute_iou_xywh(box_a: Sequence[float] | None, box_b: Sequence[float] | Non
     if union_area <= 0:
         return 0.0
     return inter_area / union_area
+
+
+class PlaybackCache:
+    def __init__(self, jpeg_quality: int = 90):
+        self._jpeg_quality = int(jpeg_quality)
+        self._entries: dict[int, CachedFrameEntry] = {}
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+    def store_frame(
+        self,
+        frame_idx: int,
+        *,
+        full_frame: np.ndarray,
+        baseline_frame: np.ndarray,
+        full_info: Any,
+        baseline_info: Any,
+        marker: TimelineMarker,
+        iou_full: float | None = None,
+        iou_baseline: float | None = None,
+        delta_iou: float | None = None,
+    ) -> None:
+        self._entries[frame_idx] = CachedFrameEntry(
+            frame_idx=frame_idx,
+            full_frame_bytes=self._encode_frame(full_frame),
+            baseline_frame_bytes=self._encode_frame(baseline_frame),
+            full_info=full_info,
+            baseline_info=baseline_info,
+            marker=marker,
+            iou_full=iou_full,
+            iou_baseline=iou_baseline,
+            delta_iou=delta_iou,
+        )
+
+    def get_entry(self, frame_idx: int) -> CachedFrameEntry | None:
+        return self._entries.get(frame_idx)
+
+    def get_frame_image(self, frame_idx: int, model_key: str) -> np.ndarray | None:
+        entry = self.get_entry(frame_idx)
+        if entry is None:
+            return None
+        if model_key == "full":
+            return self._decode_frame(entry.full_frame_bytes)
+        if model_key == "baseline":
+            return self._decode_frame(entry.baseline_frame_bytes)
+        raise KeyError(f"Unknown model key: {model_key}")
+
+    def cached_range(self) -> tuple[int, int] | None:
+        if not self._entries:
+            return None
+        frame_indices = sorted(self._entries)
+        return frame_indices[0], frame_indices[-1]
+
+    def max_cached_frame(self) -> int | None:
+        if not self._entries:
+            return None
+        return max(self._entries)
+
+    def nearest_cached_frame(self, frame_idx: int) -> int | None:
+        if not self._entries:
+            return None
+        frame_indices = sorted(self._entries)
+        if frame_idx <= frame_indices[0]:
+            return frame_indices[0]
+        if frame_idx >= frame_indices[-1]:
+            return frame_indices[-1]
+        return min(frame_indices, key=lambda idx: (abs(idx - frame_idx), idx))
+
+    def marker_map(self) -> dict[int, TimelineMarker]:
+        return {frame_idx: entry.marker for frame_idx, entry in self._entries.items()}
+
+    def _encode_frame(self, frame: np.ndarray) -> bytes:
+        bgr_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+        ok, encoded = cv2.imencode(
+            ".jpg",
+            bgr_frame,
+            [int(cv2.IMWRITE_JPEG_QUALITY), self._jpeg_quality],
+        )
+        if not ok:
+            raise RuntimeError("Failed to encode cached frame")
+        return encoded.tobytes()
+
+    def _decode_frame(self, frame_bytes: bytes) -> np.ndarray:
+        encoded = np.frombuffer(frame_bytes, dtype=np.uint8)
+        decoded = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+        if decoded is None:
+            raise RuntimeError("Failed to decode cached frame")
+        return cv2.cvtColor(decoded, cv2.COLOR_BGR2RGB)

@@ -3,12 +3,20 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import numpy as np
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from demo.playback_cache import TimelineMarker, classify_difference_marker, compute_iou_xywh
+from demo.playback_cache import PlaybackCache, TimelineMarker, classify_difference_marker, compute_iou_xywh
 from demo.sequence_loader import SequenceResolver
+
+
+def _solid_frame(rgb):
+    frame = np.zeros((18, 24, 3), dtype=np.uint8)
+    frame[:, :] = np.array(rgb, dtype=np.uint8)
+    return frame
 
 
 def test_sequence_resolver_prefers_visible_gt_before_init_and_infrared(tmp_path):
@@ -146,3 +154,67 @@ def test_sequence_resolver_allows_gt_frame_count_mismatch(tmp_path):
     assert resolved.frame_count == 2
     assert resolved.ground_truth_boxes == [[1.0, 2.0, 3.0, 4.0]]
     assert resolved.ground_truth_source == str(seq_dir / "visible.txt")
+
+
+def test_playback_cache_round_trips_rendered_frames_and_metadata():
+    cache = PlaybackCache(jpeg_quality=90)
+    full_frame = _solid_frame((255, 16, 16))
+    baseline_frame = _solid_frame((16, 255, 16))
+    full_info = {"score": 0.92, "bbox": [1, 2, 3, 4]}
+    baseline_info = {"score": 0.71, "bbox": [4, 3, 2, 1]}
+
+    cache.store_frame(
+        7,
+        full_frame=full_frame,
+        baseline_frame=baseline_frame,
+        full_info=full_info,
+        baseline_info=baseline_info,
+        marker=TimelineMarker.FULL_ADVANTAGE,
+        iou_full=0.8,
+        iou_baseline=0.4,
+        delta_iou=0.4,
+    )
+
+    entry = cache.get_entry(7)
+    decoded_full = cache.get_frame_image(7, "full")
+    decoded_baseline = cache.get_frame_image(7, "baseline")
+
+    assert entry is not None
+    assert entry.marker == TimelineMarker.FULL_ADVANTAGE
+    assert entry.full_info == full_info
+    assert entry.baseline_info == baseline_info
+    assert entry.iou_full == 0.8
+    assert entry.iou_baseline == 0.4
+    assert entry.delta_iou == 0.4
+    assert decoded_full.shape == full_frame.shape
+    assert decoded_baseline.shape == baseline_frame.shape
+    assert decoded_full[:, :, 0].mean() > decoded_full[:, :, 1].mean()
+    assert decoded_full[:, :, 0].mean() > decoded_full[:, :, 2].mean()
+    assert decoded_baseline[:, :, 1].mean() > decoded_baseline[:, :, 0].mean()
+    assert decoded_baseline[:, :, 1].mean() > decoded_baseline[:, :, 2].mean()
+    assert cache.cached_range() == (7, 7)
+
+
+def test_playback_cache_clamps_to_nearest_cached_frame():
+    cache = PlaybackCache(jpeg_quality=90)
+
+    cache.store_frame(
+        3,
+        full_frame=_solid_frame((255, 0, 0)),
+        baseline_frame=_solid_frame((0, 255, 0)),
+        full_info={},
+        baseline_info={},
+        marker=TimelineMarker.NEUTRAL,
+    )
+    cache.store_frame(
+        8,
+        full_frame=_solid_frame((0, 0, 255)),
+        baseline_frame=_solid_frame((255, 255, 0)),
+        full_info={},
+        baseline_info={},
+        marker=TimelineMarker.BASELINE_ADVANTAGE,
+    )
+
+    assert cache.nearest_cached_frame(0) == 3
+    assert cache.nearest_cached_frame(7) == 8
+    assert cache.nearest_cached_frame(99) == 8
