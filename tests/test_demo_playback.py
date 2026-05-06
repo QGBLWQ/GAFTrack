@@ -290,3 +290,45 @@ def test_playback_cache_store_frame_accepts_planned_positional_arguments():
     assert entry.delta_iou == 0.2
     assert decoded_full is not None
     assert decoded_full.shape == full_frame.shape
+
+
+def test_playback_cache_snapshots_metadata_on_store():
+    cache = PlaybackCache(jpeg_quality=90)
+    full_info = {"score": 0.9, "nested": {"label": "before"}}
+    baseline_info = {"score": 0.7, "nested": {"label": "baseline-before"}}
+
+    cache.store_frame(
+        14,
+        _solid_frame((255, 50, 50)),
+        _solid_frame((50, 255, 50)),
+        full_info,
+        baseline_info,
+        TimelineMarker.NEUTRAL,
+    )
+
+    full_info["score"] = 0.1
+    full_info["nested"]["label"] = "after"
+    baseline_info["score"] = 0.2
+    baseline_info["nested"]["label"] = "baseline-after"
+
+    entry = cache.get_entry(14)
+
+    assert entry.full_info == {"score": 0.9, "nested": {"label": "before"}}
+    assert entry.baseline_info == {"score": 0.7, "nested": {"label": "baseline-before"}}
+
+
+def test_playback_cache_marker_map_sorts_frame_indices():
+    cache = PlaybackCache(jpeg_quality=90)
+
+    cache.store_frame(8, _solid_frame((0, 0, 255)), None, {}, None, TimelineMarker.BASELINE_ADVANTAGE)
+    cache.store_frame(3, _solid_frame((255, 0, 0)), None, {}, None, TimelineMarker.NEUTRAL)
+    cache.store_frame(5, _solid_frame((0, 255, 0)), None, {}, None, TimelineMarker.FULL_ADVANTAGE)
+
+    markers = cache.marker_map()
+
+    assert list(markers.keys()) == [3, 5, 8]
+    assert list(markers.values()) == [
+        TimelineMarker.NEUTRAL,
+        TimelineMarker.FULL_ADVANTAGE,
+        TimelineMarker.BASELINE_ADVANTAGE,
+    ]

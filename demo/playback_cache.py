@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass
 from enum import Enum
@@ -94,8 +95,8 @@ class PlaybackCache:
             frame_idx=frame_idx,
             full_frame_bytes=self._encode_frame(full_frame),
             baseline_frame_bytes=self._encode_frame(baseline_frame) if baseline_frame is not None else None,
-            full_info=full_info,
-            baseline_info=baseline_info,
+            full_info=copy.deepcopy(full_info),
+            baseline_info=copy.deepcopy(baseline_info),
             marker=marker,
             iou_full=iou_full,
             iou_baseline=iou_baseline,
@@ -139,7 +140,7 @@ class PlaybackCache:
         return min(frame_indices, key=lambda idx: (abs(idx - frame_idx), idx))
 
     def marker_map(self) -> dict[int, TimelineMarker]:
-        return {frame_idx: entry.marker for frame_idx, entry in self._entries.items()}
+        return {frame_idx: self._entries[frame_idx].marker for frame_idx in sorted(self._entries)}
 
     def _encode_frame(self, frame: np.ndarray) -> bytes:
         bgr_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
