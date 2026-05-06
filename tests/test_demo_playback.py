@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -11,12 +14,21 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from demo.playback_cache import PlaybackCache, TimelineMarker, classify_difference_marker, compute_iou_xywh
 from demo.sequence_loader import SequenceResolver
+from demo.widgets import PlaybackTimeline, VideoPanel
+from PyQt5.QtWidgets import QApplication
 
 
 def _solid_frame(rgb):
     frame = np.zeros((18, 24, 3), dtype=np.uint8)
     frame[:, :] = np.array(rgb, dtype=np.uint8)
     return frame
+
+
+def _get_qt_app():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
 
 
 def test_sequence_resolver_prefers_visible_gt_before_init_and_infrared(tmp_path):
@@ -332,3 +344,54 @@ def test_playback_cache_marker_map_sorts_frame_indices():
         TimelineMarker.FULL_ADVANTAGE,
         TimelineMarker.BASELINE_ADVANTAGE,
     ]
+
+
+def test_video_panel_rescales_retained_frame_after_resize():
+    app = _get_qt_app()
+    panel = VideoPanel("Panel")
+    try:
+        panel.resize(360, 240)
+        panel.show()
+        panel.set_frame(_solid_frame((255, 0, 0)))
+        app.processEvents()
+        first_pixmap = panel.image_label.pixmap()
+        first_size = first_pixmap.size() if first_pixmap is not None else None
+
+        panel.resize(920, 640)
+        app.processEvents()
+        second_pixmap = panel.image_label.pixmap()
+        second_size = second_pixmap.size() if second_pixmap is not None else None
+
+        assert first_size is not None
+        assert second_size is not None
+        assert second_size.width() > first_size.width()
+        assert second_size.height() > first_size.height()
+    finally:
+        panel.close()
+        panel.deleteLater()
+        app.processEvents()
+
+
+def test_playback_timeline_clamps_preview_and_seek_to_cached_range():
+    app = _get_qt_app()
+    timeline = PlaybackTimeline()
+    try:
+        previewed = []
+        committed = []
+
+        timeline.preview_requested.connect(previewed.append)
+        timeline.seek_committed.connect(committed.append)
+
+        timeline.set_cached_range(3, 9)
+        timeline.set_marker_map({3: TimelineMarker.FULL_ADVANTAGE, 8: TimelineMarker.BASELINE_ADVANTAGE})
+        timeline._handle_slider_moved(1)
+        timeline.setValue(15)
+        timeline._handle_slider_released()
+
+        assert previewed == [3]
+        assert committed == [9]
+        assert timeline.clamp_to_cached_frame(100) == 9
+    finally:
+        timeline.close()
+        timeline.deleteLater()
+        app.processEvents()
