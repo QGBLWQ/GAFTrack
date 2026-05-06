@@ -111,15 +111,15 @@ class SequenceResolver:
 
     def _parse_ground_truth_file(self, gt_path: Path) -> List[List[float]]:
         rows: List[List[float]] = []
-        for raw_line in gt_path.read_text(encoding="utf-8").splitlines():
+        for line_no, raw_line in enumerate(gt_path.read_text(encoding="utf-8").splitlines(), start=1):
             line = raw_line.strip()
             if not line:
                 continue
             parts = line.replace(",", " ").split()
             if len(parts) < 4:
-                continue
+                raise RuntimeError(f"Malformed ground-truth row in {gt_path} at line {line_no}: {raw_line!r}")
             try:
                 rows.append([float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3])])
             except ValueError:
-                continue
+                raise RuntimeError(f"Malformed ground-truth row in {gt_path} at line {line_no}: {raw_line!r}")
         return rows

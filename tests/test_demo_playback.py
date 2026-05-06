@@ -75,6 +75,34 @@ def test_classify_difference_marker_uses_signed_threshold():
     assert classify_difference_marker(None, threshold=0.1) == TimelineMarker.NEUTRAL
 
 
+def test_classify_difference_marker_marks_exact_threshold_boundaries():
+    assert classify_difference_marker(0.1, threshold=0.1) == TimelineMarker.FULL_ADVANTAGE
+    assert classify_difference_marker(-0.1, threshold=0.1) == TimelineMarker.BASELINE_ADVANTAGE
+
+
 def test_compute_iou_xywh_returns_overlap_ratio():
     iou = compute_iou_xywh([0, 0, 10, 10], [5, 5, 10, 10])
     assert round(iou, 3) == 0.143
+
+
+def test_compute_iou_xywh_returns_zero_for_none_or_malformed_boxes():
+    assert compute_iou_xywh(None, [0, 0, 10, 10]) == 0.0
+    assert compute_iou_xywh([0, 0], [0, 0, 10, 10]) == 0.0
+
+
+def test_sequence_resolver_raises_for_malformed_gt_rows(tmp_path):
+    seq_dir = tmp_path / "seq_bad_gt"
+    visible_dir = seq_dir / "visible"
+    infrared_dir = seq_dir / "infrared"
+    visible_dir.mkdir(parents=True)
+    infrared_dir.mkdir(parents=True)
+
+    (visible_dir / "0001.jpg").write_bytes(b"v")
+    (infrared_dir / "0001.jpg").write_bytes(b"i")
+    (seq_dir / "visible.txt").write_text("1,2,3\n", encoding="utf-8")
+
+    try:
+        SequenceResolver(str(tmp_path)).resolve("seq_bad_gt")
+        raise AssertionError("Expected RuntimeError for malformed GT row")
+    except RuntimeError as exc:
+        assert "Malformed ground-truth row" in str(exc)

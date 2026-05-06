@@ -13,16 +13,21 @@ class TimelineMarker(str, Enum):
 def classify_difference_marker(delta_iou: float | None, threshold: float) -> TimelineMarker:
     if delta_iou is None:
         return TimelineMarker.NEUTRAL
-    if delta_iou > threshold:
+    if delta_iou >= threshold:
         return TimelineMarker.FULL_ADVANTAGE
-    if delta_iou < -threshold:
+    if delta_iou <= -threshold:
         return TimelineMarker.BASELINE_ADVANTAGE
     return TimelineMarker.NEUTRAL
 
 
-def compute_iou_xywh(box_a: Sequence[float], box_b: Sequence[float]) -> float:
-    ax1, ay1, aw, ah = map(float, box_a[:4])
-    bx1, by1, bw, bh = map(float, box_b[:4])
+def compute_iou_xywh(box_a: Sequence[float] | None, box_b: Sequence[float] | None) -> float:
+    try:
+        if box_a is None or box_b is None or len(box_a) < 4 or len(box_b) < 4:
+            return 0.0
+        ax1, ay1, aw, ah = map(float, box_a[:4])
+        bx1, by1, bw, bh = map(float, box_b[:4])
+    except (TypeError, ValueError):
+        return 0.0
 
     ax2 = ax1 + max(0.0, aw)
     ay2 = ay1 + max(0.0, ah)
