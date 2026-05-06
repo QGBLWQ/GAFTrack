@@ -81,7 +81,6 @@ class PlaybackCache:
     def store_frame(
         self,
         frame_idx: int,
-        *,
         full_frame: np.ndarray,
         baseline_frame: np.ndarray | None,
         full_info: Any,
@@ -103,20 +102,20 @@ class PlaybackCache:
             delta_iou=delta_iou,
         )
 
-    def get_entry(self, frame_idx: int) -> CachedFrameEntry | None:
-        return self._entries.get(frame_idx)
+    def get_entry(self, frame_idx: int) -> CachedFrameEntry:
+        return self._entries[frame_idx]
 
     def get_frame_image(self, frame_idx: int, model_key: str) -> np.ndarray | None:
-        entry = self.get_entry(frame_idx)
-        if entry is None:
+        if frame_idx not in self._entries:
             return None
+        entry = self.get_entry(frame_idx)
         if model_key == "full_gafm":
             return self._decode_frame(entry.full_frame_bytes)
         if model_key == "baseline":
             if entry.baseline_frame_bytes is None:
                 return None
             return self._decode_frame(entry.baseline_frame_bytes)
-        raise KeyError(f"Unknown model key: {model_key}")
+        return None
 
     def cached_range(self) -> tuple[int, int] | None:
         if not self._entries:

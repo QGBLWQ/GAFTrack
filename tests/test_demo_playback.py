@@ -262,3 +262,31 @@ def test_playback_cache_gets_full_gafm_image_and_missing_baseline_returns_none()
     assert decoded_full[:, :, 0].mean() > decoded_full[:, :, 1].mean()
     assert decoded_full[:, :, 0].mean() > decoded_full[:, :, 2].mean()
     assert decoded_baseline is None
+
+
+def test_playback_cache_store_frame_accepts_planned_positional_arguments():
+    cache = PlaybackCache(jpeg_quality=90)
+    full_frame = _solid_frame((255, 40, 40))
+    baseline_frame = _solid_frame((40, 255, 40))
+
+    cache.store_frame(
+        13,
+        full_frame,
+        baseline_frame,
+        {"score": 0.91},
+        {"score": 0.73},
+        TimelineMarker.FULL_ADVANTAGE,
+        0.7,
+        0.5,
+        0.2,
+    )
+
+    entry = cache.get_entry(13)
+    decoded_full = cache.get_frame_image(13, "full_gafm")
+
+    assert entry.frame_idx == 13
+    assert entry.iou_full == 0.7
+    assert entry.iou_baseline == 0.5
+    assert entry.delta_iou == 0.2
+    assert decoded_full is not None
+    assert decoded_full.shape == full_frame.shape
