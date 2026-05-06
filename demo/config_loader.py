@@ -82,7 +82,13 @@ def load_client_config(config_path: str | None = None) -> Dict[str, Any]:
 
     base_dir = PROJECT_ROOT
     client["dataset_root"] = _resolve_path(str(client["dataset_root"]), base_dir)
-    client["difference_iou_threshold"] = float(client["difference_iou_threshold"])
+    raw_difference_threshold = client["difference_iou_threshold"]
+    if isinstance(raw_difference_threshold, bool):
+        raise ConfigError("client.difference_iou_threshold must be a numeric value")
+    try:
+        client["difference_iou_threshold"] = float(raw_difference_threshold)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("client.difference_iou_threshold must be a numeric value") from exc
     if not 0.0 <= client["difference_iou_threshold"] <= 1.0:
         raise ConfigError("client.difference_iou_threshold must be within [0.0, 1.0]")
     return {"client": client, "config_path": str(path)}

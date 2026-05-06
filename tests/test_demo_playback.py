@@ -94,6 +94,64 @@ def test_client_config_rejects_out_of_range_difference_threshold(tmp_path):
         load_client_config(str(config_path))
 
 
+def test_client_config_rejects_nonnumeric_difference_threshold_text(tmp_path):
+    config_path = tmp_path / "client.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "client:",
+                '  api_base_url: "http://127.0.0.1:8010"',
+                '  dataset_root: "./data/lasher/testingset"',
+                "  compare_mode: true",
+                "  show_score: true",
+                "  show_gate_weights: true",
+                "  show_gate_curve: true",
+                "  playback_interval_ms: 40",
+                "  display_fps: 6",
+                "  initial_buffer_seconds: 0.8",
+                "  batch_size: 12",
+                "  buffer_low_watermark: 8",
+                "  buffer_high_watermark: 24",
+                '  difference_iou_threshold: "oops"',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError):
+        load_client_config(str(config_path))
+
+
+def test_client_config_rejects_boolean_difference_threshold(tmp_path):
+    config_path = tmp_path / "client.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "client:",
+                '  api_base_url: "http://127.0.0.1:8010"',
+                '  dataset_root: "./data/lasher/testingset"',
+                "  compare_mode: true",
+                "  show_score: true",
+                "  show_gate_weights: true",
+                "  show_gate_curve: true",
+                "  playback_interval_ms: 40",
+                "  display_fps: 6",
+                "  initial_buffer_seconds: 0.8",
+                "  batch_size: 12",
+                "  buffer_low_watermark: 8",
+                "  buffer_high_watermark: 24",
+                "  difference_iou_threshold: true",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError):
+        load_client_config(str(config_path))
+
+
 def test_sequence_resolver_prefers_visible_gt_before_init_and_infrared(tmp_path):
     seq_dir = tmp_path / "seq1"
     visible_dir = seq_dir / "visible"
