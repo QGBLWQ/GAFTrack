@@ -31,6 +31,43 @@ def test_sequence_resolver_prefers_visible_gt_before_init_and_infrared(tmp_path)
     assert resolved.ground_truth_boxes == [[1.0, 2.0, 3.0, 4.0]]
 
 
+def test_sequence_resolver_uses_init_gt_when_visible_missing(tmp_path):
+    seq_dir = tmp_path / "seq2"
+    visible_dir = seq_dir / "visible"
+    infrared_dir = seq_dir / "infrared"
+    visible_dir.mkdir(parents=True)
+    infrared_dir.mkdir(parents=True)
+
+    (visible_dir / "0001.jpg").write_bytes(b"v")
+    (infrared_dir / "0001.jpg").write_bytes(b"i")
+
+    (seq_dir / "init.txt").write_text("5 6 7 8\n", encoding="utf-8")
+    (seq_dir / "infrared.txt").write_text("8,8,8,8\n", encoding="utf-8")
+
+    resolved = SequenceResolver(str(tmp_path)).resolve("seq2")
+
+    assert resolved.ground_truth_source == str(seq_dir / "init.txt")
+    assert resolved.ground_truth_boxes == [[5.0, 6.0, 7.0, 8.0]]
+
+
+def test_sequence_resolver_uses_infrared_gt_when_higher_priority_missing(tmp_path):
+    seq_dir = tmp_path / "seq3"
+    visible_dir = seq_dir / "visible"
+    infrared_dir = seq_dir / "infrared"
+    visible_dir.mkdir(parents=True)
+    infrared_dir.mkdir(parents=True)
+
+    (visible_dir / "0001.jpg").write_bytes(b"v")
+    (infrared_dir / "0001.jpg").write_bytes(b"i")
+
+    (seq_dir / "infrared.txt").write_text("9,10,11,12\n", encoding="utf-8")
+
+    resolved = SequenceResolver(str(tmp_path)).resolve("seq3")
+
+    assert resolved.ground_truth_source == str(seq_dir / "infrared.txt")
+    assert resolved.ground_truth_boxes == [[9.0, 10.0, 11.0, 12.0]]
+
+
 def test_classify_difference_marker_uses_signed_threshold():
     assert classify_difference_marker(0.2, threshold=0.1) == TimelineMarker.FULL_ADVANTAGE
     assert classify_difference_marker(-0.2, threshold=0.1) == TimelineMarker.BASELINE_ADVANTAGE
