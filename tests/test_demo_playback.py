@@ -395,3 +395,59 @@ def test_playback_timeline_clamps_preview_and_seek_to_cached_range():
         timeline.close()
         timeline.deleteLater()
         app.processEvents()
+
+
+def test_playback_timeline_state_follows_cached_range_availability():
+    app = _get_qt_app()
+    timeline = PlaybackTimeline()
+    try:
+        assert not timeline.isEnabled()
+
+        timeline.set_cached_range(3, 9)
+
+        assert timeline.isEnabled()
+        assert timeline.minimum() == 3
+        assert timeline.maximum() == 9
+
+        timeline.clear()
+
+        assert not timeline.isEnabled()
+        assert timeline.minimum() == 0
+        assert timeline.maximum() == 0
+        assert timeline.value() == 0
+
+        timeline.set_cached_range(None, None)
+
+        assert not timeline.isEnabled()
+        assert timeline.minimum() == 0
+        assert timeline.maximum() == 0
+        assert timeline.value() == 0
+    finally:
+        timeline.close()
+        timeline.deleteLater()
+        app.processEvents()
+
+
+def test_playback_timeline_handlers_noop_without_cached_range():
+    app = _get_qt_app()
+    timeline = PlaybackTimeline()
+    try:
+        scrubbed = []
+        previewed = []
+        committed = []
+
+        timeline.scrub_started.connect(scrubbed.append)
+        timeline.preview_requested.connect(previewed.append)
+        timeline.seek_committed.connect(committed.append)
+
+        timeline._handle_slider_pressed()
+        timeline._handle_slider_moved(5)
+        timeline._handle_slider_released()
+
+        assert scrubbed == []
+        assert previewed == []
+        assert committed == []
+    finally:
+        timeline.close()
+        timeline.deleteLater()
+        app.processEvents()

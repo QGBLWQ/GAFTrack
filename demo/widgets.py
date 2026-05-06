@@ -100,6 +100,7 @@ class PlaybackTimeline(QSlider):
         self.sliderPressed.connect(self._handle_slider_pressed)
         self.sliderMoved.connect(self._handle_slider_moved)
         self.sliderReleased.connect(self._handle_slider_released)
+        self.clear()
 
     def clear(self) -> None:
         self._cached_start = None
@@ -107,13 +108,18 @@ class PlaybackTimeline(QSlider):
         self._marker_map = {}
         self.setRange(0, 0)
         self.setValue(0)
+        self.setEnabled(False)
         self.update()
 
     def set_cached_range(self, start_frame, end_frame) -> None:
+        if start_frame is None or end_frame is None:
+            self.clear()
+            return
         self._cached_start = int(start_frame)
         self._cached_end = int(end_frame)
         self.setRange(self._cached_start, self._cached_end)
         self.setValue(self.clamp_to_cached_frame(self.value()))
+        self.setEnabled(True)
         self.update()
 
     def set_marker_map(self, marker_map) -> None:
@@ -126,15 +132,21 @@ class PlaybackTimeline(QSlider):
         return max(self._cached_start, min(self._cached_end, int(frame_idx)))
 
     def _handle_slider_pressed(self) -> None:
+        if self._cached_start is None or self._cached_end is None:
+            return
         self.scrub_started.emit(self.clamp_to_cached_frame(self.value()))
 
     def _handle_slider_moved(self, value) -> None:
+        if self._cached_start is None or self._cached_end is None:
+            return
         clamped = self.clamp_to_cached_frame(value)
         if clamped != int(value):
             self.setSliderPosition(clamped)
         self.preview_requested.emit(clamped)
 
     def _handle_slider_released(self) -> None:
+        if self._cached_start is None or self._cached_end is None:
+            return
         clamped = self.clamp_to_cached_frame(self.value())
         if clamped != self.value():
             self.setValue(clamped)
