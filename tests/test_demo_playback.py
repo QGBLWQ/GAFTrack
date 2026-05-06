@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from demo.config_loader import ConfigError, load_client_config
+from demo.demo_app import DemoWindow
 from demo.playback_cache import PlaybackCache, TimelineMarker, classify_difference_marker, compute_iou_xywh
 from demo.sequence_loader import SequenceResolver
 from demo.widgets import PlaybackTimeline, VideoPanel
@@ -33,6 +35,53 @@ def _get_qt_app():
     if app is None:
         app = QApplication([])
     return app
+
+
+class FakeTimer:
+    def __init__(self, active: bool = False):
+        self.active = active
+        self.started_intervals = []
+        self.stop_calls = 0
+
+    def isActive(self):
+        return self.active
+
+    def start(self, interval_ms):
+        self.active = True
+        self.started_intervals.append(interval_ms)
+
+    def stop(self):
+        self.active = False
+        self.stop_calls += 1
+
+
+def _build_window_with_cache():
+    window = DemoWindow.__new__(DemoWindow)
+    window.timer = FakeTimer(active=True)
+    window.display_fps = 6
+    window.playback_state = "live_playing"
+    window.replay_cursor = None
+    window.playback_cache = PlaybackCache()
+    window._show_cached_frame = Mock()
+    window._update_header_status = Mock()
+    window.sequence = type("Seq", (), {"frame_count": 20})()
+    window.playback_cache.store_frame(
+        2,
+        _solid_frame((255, 0, 0)),
+        None,
+        {"score": 0.9},
+        None,
+        TimelineMarker.NEUTRAL,
+    )
+    window.playback_cache.store_frame(
+        3,
+        _solid_frame((0, 255, 0)),
+        None,
+        {"score": 0.8},
+        None,
+        TimelineMarker.NEUTRAL,
+    )
+    return window
 
 
 def test_client_config_loads_difference_iou_threshold(tmp_path):
@@ -599,3 +648,55 @@ def test_playback_timeline_keyboard_step_emits_preview_and_commit_signals():
         timeline.close()
         timeline.deleteLater()
         app.processEvents()
+
+
+def test_timeline_preview_pauses_live_playback():
+    window = _build_window_with_cache()
+
+    DemoWindow._handle_timeline_preview(window, 2)
+
+    assert window.timer.stop_calls == 1
+    assert window.playback_state == "timeline_preview"
+    window._show_cached_frame.assert_called_once_with(2)
+
+
+def test_timeline_seek_keeps_window_paused():
+    window = _build_window_with_cache()
+    window.timer.active = False
+
+    DemoWindow._handle_timeline_seek(window, 2)
+
+    assert window.frame_idx == 2
+    assert window.replay_cursor == 3
+    assert window.playback_state == "live_paused"
+
+
+def test_advance_cached_playback_uses_cached_frames_before_live_playback():
+    window = _build_window_with_cache()
+    window.playback_state = "cached_playing"
+    window.replay_cursor = 2
+    window.timer.active = False
+
+    advanced = DemoWindow._advance_cached_playback(window)
+
+    assert advanced is True
+    assert window.replay_cursor == 3
+    window._show_cached_frame.assert_called_once_with(2)
+
+
+def test_preview_mode_skips_refill_requests():
+    window = DemoWindow.__new__(DemoWindow)
+    window.playback_state = "timeline_preview"
+    window.result_buffer_full = {}
+    window.result_buffer_baseline = {}
+    window.sessions = {}
+    window.fetch_workers = {}
+    window.compare_requested = False
+    window.baseline_failed = False
+    window.next_display_frame = 4
+    window.buffer_low_watermark = 8
+    window._start_batch_fetch_worker = Mock()
+
+    DemoWindow._maybe_request_more_batches(window)
+
+    window._start_batch_fetch_worker.assert_not_called()
