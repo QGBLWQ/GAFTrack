@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from enum import Enum
 from typing import Sequence
 
@@ -27,6 +28,8 @@ def compute_iou_xywh(box_a: Sequence[float] | None, box_b: Sequence[float] | Non
         ax1, ay1, aw, ah = map(float, box_a[:4])
         bx1, by1, bw, bh = map(float, box_b[:4])
     except (TypeError, ValueError):
+        return 0.0
+    if not all(math.isfinite(v) for v in (ax1, ay1, aw, ah, bx1, by1, bw, bh)):
         return 0.0
 
     ax2 = ax1 + max(0.0, aw)

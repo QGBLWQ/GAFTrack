@@ -88,6 +88,8 @@ def test_compute_iou_xywh_returns_overlap_ratio():
 def test_compute_iou_xywh_returns_zero_for_none_or_malformed_boxes():
     assert compute_iou_xywh(None, [0, 0, 10, 10]) == 0.0
     assert compute_iou_xywh([0, 0], [0, 0, 10, 10]) == 0.0
+    assert compute_iou_xywh([0, 0, float("nan"), 10], [0, 0, 10, 10]) == 0.0
+    assert compute_iou_xywh([0, 0, 10, 10], [0, 0, float("inf"), 10]) == 0.0
 
 
 def test_sequence_resolver_raises_for_malformed_gt_rows(tmp_path):
@@ -106,3 +108,41 @@ def test_sequence_resolver_raises_for_malformed_gt_rows(tmp_path):
         raise AssertionError("Expected RuntimeError for malformed GT row")
     except RuntimeError as exc:
         assert "Malformed ground-truth row" in str(exc)
+
+
+def test_sequence_resolver_raises_for_nonnumeric_gt_rows(tmp_path):
+    seq_dir = tmp_path / "seq_bad_gt_nonnum"
+    visible_dir = seq_dir / "visible"
+    infrared_dir = seq_dir / "infrared"
+    visible_dir.mkdir(parents=True)
+    infrared_dir.mkdir(parents=True)
+
+    (visible_dir / "0001.jpg").write_bytes(b"v")
+    (infrared_dir / "0001.jpg").write_bytes(b"i")
+    (seq_dir / "visible.txt").write_text("1,2,three,4\n", encoding="utf-8")
+
+    try:
+        SequenceResolver(str(tmp_path)).resolve("seq_bad_gt_nonnum")
+        raise AssertionError("Expected RuntimeError for non-numeric GT row")
+    except RuntimeError as exc:
+        assert "Malformed ground-truth row" in str(exc)
+
+
+def test_sequence_resolver_allows_gt_frame_count_mismatch(tmp_path):
+    seq_dir = tmp_path / "seq_mismatch_gt"
+    visible_dir = seq_dir / "visible"
+    infrared_dir = seq_dir / "infrared"
+    visible_dir.mkdir(parents=True)
+    infrared_dir.mkdir(parents=True)
+
+    (visible_dir / "0001.jpg").write_bytes(b"v1")
+    (visible_dir / "0002.jpg").write_bytes(b"v2")
+    (infrared_dir / "0001.jpg").write_bytes(b"i1")
+    (infrared_dir / "0002.jpg").write_bytes(b"i2")
+    (seq_dir / "visible.txt").write_text("1,2,3,4\n", encoding="utf-8")
+
+    resolved = SequenceResolver(str(tmp_path)).resolve("seq_mismatch_gt")
+
+    assert resolved.frame_count == 2
+    assert resolved.ground_truth_boxes == [[1.0, 2.0, 3.0, 4.0]]
+    assert resolved.ground_truth_source == str(seq_dir / "visible.txt")
