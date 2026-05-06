@@ -64,13 +64,13 @@ def build_compare_runtime_state(compare_requested: bool, baseline_failed: bool) 
     if compare_requested:
         return {
             "show_baseline_panel": True,
-            "mode_label": "Compare mode",
-            "baseline_status": "Init failed" if baseline_failed else "Running",
+            "mode_label": "对比模式",
+            "baseline_status": "初始化失败" if baseline_failed else "运行中",
         }
     return {
         "show_baseline_panel": False,
-        "mode_label": "Single model",
-        "baseline_status": "Disabled",
+        "mode_label": "单模型",
+        "baseline_status": "未启用",
     }
 
 
