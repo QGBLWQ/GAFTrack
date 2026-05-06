@@ -315,13 +315,15 @@ class DemoWindow(QMainWindow):
             self._update_header_status("Reset")
 
     def next_frame(self):
-        if self.sequence is None or not self.buffer_ready:
+        if self.sequence is None:
             return
         if self.playback_state == "cached_playing":
             if self._advance_cached_playback():
                 self._update_header_status(build_startup_status_text("ready"))
                 return
             self.playback_state = "live_playing"
+        if not self.buffer_ready:
+            return
         next_frame = self.next_display_frame
         if next_frame >= self.sequence.frame_count:
             self.timer.stop()
@@ -474,6 +476,8 @@ class DemoWindow(QMainWindow):
         if self.timer.isActive():
             self.timer.stop()
         self.playback_state = "timeline_preview"
+        self._show_cached_frame(frame_idx)
+        self._update_header_status("Timeline Preview")
 
     def _handle_timeline_preview(self, frame_idx: int):
         if self.timer.isActive():
@@ -488,9 +492,11 @@ class DemoWindow(QMainWindow):
         self.replay_cursor = frame_idx + 1
         self.playback_state = "live_paused"
         self._show_cached_frame(frame_idx)
+        self._update_header_status("Paused")
 
     def _advance_cached_playback(self) -> bool:
         if self.replay_cursor is None or not self._has_cached_frame(self.replay_cursor):
+            self.replay_cursor = None
             return False
         frame_idx = self.replay_cursor
         self.frame_idx = frame_idx

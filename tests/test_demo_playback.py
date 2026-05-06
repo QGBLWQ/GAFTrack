@@ -59,6 +59,7 @@ def _build_window_with_cache():
     window = DemoWindow.__new__(DemoWindow)
     window.timer = FakeTimer(active=True)
     window.display_fps = 6
+    window.frame_idx = 0
     window.playback_state = "live_playing"
     window.replay_cursor = None
     window.playback_cache = PlaybackCache()
@@ -660,6 +661,17 @@ def test_timeline_preview_pauses_live_playback():
     window._show_cached_frame.assert_called_once_with(2)
 
 
+def test_timeline_scrub_started_shows_cached_frame_and_preview_status():
+    window = _build_window_with_cache()
+
+    DemoWindow._handle_timeline_scrub_started(window, 3)
+
+    assert window.timer.stop_calls == 1
+    assert window.playback_state == "timeline_preview"
+    window._show_cached_frame.assert_called_once_with(3)
+    window._update_header_status.assert_called_once_with("Timeline Preview")
+
+
 def test_timeline_seek_keeps_window_paused():
     window = _build_window_with_cache()
     window.timer.active = False
@@ -669,6 +681,15 @@ def test_timeline_seek_keeps_window_paused():
     assert window.frame_idx == 2
     assert window.replay_cursor == 3
     assert window.playback_state == "live_paused"
+
+
+def test_timeline_seek_updates_paused_status_after_commit():
+    window = _build_window_with_cache()
+    window.timer.active = False
+
+    DemoWindow._handle_timeline_seek(window, 2)
+
+    window._update_header_status.assert_called_once_with("Paused")
 
 
 def test_advance_cached_playback_uses_cached_frames_before_live_playback():
@@ -682,6 +703,38 @@ def test_advance_cached_playback_uses_cached_frames_before_live_playback():
     assert advanced is True
     assert window.replay_cursor == 3
     window._show_cached_frame.assert_called_once_with(2)
+
+
+def test_advance_cached_playback_clears_cursor_when_replay_is_exhausted():
+    window = _build_window_with_cache()
+    window.replay_cursor = 10
+
+    advanced = DemoWindow._advance_cached_playback(window)
+
+    assert advanced is False
+    assert window.replay_cursor is None
+
+
+def test_next_frame_advances_cached_replay_before_live_buffer_ready_gate():
+    window = _build_window_with_cache()
+    window.playback_state = "cached_playing"
+    window.replay_cursor = 2
+    window.buffer_ready = False
+    window.next_display_frame = 8
+    window.latest_outputs = {}
+    window.result_buffer_full = {}
+    window.result_buffer_baseline = {}
+    window.compare_requested = False
+    window.baseline_failed = False
+    window.logger = Mock()
+    window.render_current_frame = Mock()
+    window._maybe_request_more_batches = Mock()
+
+    DemoWindow.next_frame(window)
+
+    assert window.frame_idx == 2
+    assert window.replay_cursor == 3
+    assert window.playback_state == "cached_playing"
 
 
 def test_preview_mode_skips_refill_requests():
