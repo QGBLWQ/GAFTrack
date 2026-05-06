@@ -176,7 +176,7 @@ def test_playback_cache_round_trips_rendered_frames_and_metadata():
     )
 
     entry = cache.get_entry(7)
-    decoded_full = cache.get_frame_image(7, "full")
+    decoded_full = cache.get_frame_image(7, "full_gafm")
     decoded_baseline = cache.get_frame_image(7, "baseline")
 
     assert entry is not None
@@ -218,3 +218,47 @@ def test_playback_cache_clamps_to_nearest_cached_frame():
     assert cache.nearest_cached_frame(0) == 3
     assert cache.nearest_cached_frame(7) == 8
     assert cache.nearest_cached_frame(99) == 8
+
+
+def test_playback_cache_supports_missing_baseline_frame_and_info():
+    cache = PlaybackCache(jpeg_quality=90)
+    full_frame = _solid_frame((255, 32, 32))
+    full_info = {"score": 0.95}
+
+    cache.store_frame(
+        11,
+        full_frame=full_frame,
+        baseline_frame=None,
+        full_info=full_info,
+        baseline_info=None,
+        marker=TimelineMarker.NEUTRAL,
+    )
+
+    entry = cache.get_entry(11)
+
+    assert entry is not None
+    assert entry.baseline_frame_bytes is None
+    assert entry.baseline_info is None
+
+
+def test_playback_cache_gets_full_gafm_image_and_missing_baseline_returns_none():
+    cache = PlaybackCache(jpeg_quality=90)
+    full_frame = _solid_frame((255, 24, 24))
+
+    cache.store_frame(
+        12,
+        full_frame=full_frame,
+        baseline_frame=None,
+        full_info={"score": 0.88},
+        baseline_info=None,
+        marker=TimelineMarker.FULL_ADVANTAGE,
+    )
+
+    decoded_full = cache.get_frame_image(12, "full_gafm")
+    decoded_baseline = cache.get_frame_image(12, "baseline")
+
+    assert decoded_full is not None
+    assert decoded_full.shape == full_frame.shape
+    assert decoded_full[:, :, 0].mean() > decoded_full[:, :, 1].mean()
+    assert decoded_full[:, :, 0].mean() > decoded_full[:, :, 2].mean()
+    assert decoded_baseline is None

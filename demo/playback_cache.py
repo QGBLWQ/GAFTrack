@@ -19,9 +19,9 @@ class TimelineMarker(str, Enum):
 class CachedFrameEntry:
     frame_idx: int
     full_frame_bytes: bytes
-    baseline_frame_bytes: bytes
+    baseline_frame_bytes: bytes | None
     full_info: Any
-    baseline_info: Any
+    baseline_info: Any | None
     marker: TimelineMarker
     iou_full: float | None = None
     iou_baseline: float | None = None
@@ -83,9 +83,9 @@ class PlaybackCache:
         frame_idx: int,
         *,
         full_frame: np.ndarray,
-        baseline_frame: np.ndarray,
+        baseline_frame: np.ndarray | None,
         full_info: Any,
-        baseline_info: Any,
+        baseline_info: Any | None,
         marker: TimelineMarker,
         iou_full: float | None = None,
         iou_baseline: float | None = None,
@@ -94,7 +94,7 @@ class PlaybackCache:
         self._entries[frame_idx] = CachedFrameEntry(
             frame_idx=frame_idx,
             full_frame_bytes=self._encode_frame(full_frame),
-            baseline_frame_bytes=self._encode_frame(baseline_frame),
+            baseline_frame_bytes=self._encode_frame(baseline_frame) if baseline_frame is not None else None,
             full_info=full_info,
             baseline_info=baseline_info,
             marker=marker,
@@ -110,9 +110,11 @@ class PlaybackCache:
         entry = self.get_entry(frame_idx)
         if entry is None:
             return None
-        if model_key == "full":
+        if model_key == "full_gafm":
             return self._decode_frame(entry.full_frame_bytes)
         if model_key == "baseline":
+            if entry.baseline_frame_bytes is None:
+                return None
             return self._decode_frame(entry.baseline_frame_bytes)
         raise KeyError(f"Unknown model key: {model_key}")
 
