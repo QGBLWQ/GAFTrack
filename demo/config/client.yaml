@@ -14,3 +14,10 @@ client:
   batch_size: 12
   buffer_low_watermark: 8
   buffer_high_watermark: 24
+
+  ssh_tunnel:
+    host: "connect.westc.seetacloud.com"
+    port: 32505
+    user: "root"
+    local_port: 8010
+    remote_port: 8010

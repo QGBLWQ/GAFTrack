@@ -124,21 +124,6 @@ class PlaybackCache:
         frame_indices = sorted(self._entries)
         return frame_indices[0], frame_indices[-1]
 
-    def max_cached_frame(self) -> int | None:
-        if not self._entries:
-            return None
-        return max(self._entries)
-
-    def nearest_cached_frame(self, frame_idx: int) -> int | None:
-        if not self._entries:
-            return None
-        frame_indices = sorted(self._entries)
-        if frame_idx <= frame_indices[0]:
-            return frame_indices[0]
-        if frame_idx >= frame_indices[-1]:
-            return frame_indices[-1]
-        return min(frame_indices, key=lambda idx: (abs(idx - frame_idx), idx))
-
     def marker_map(self) -> dict[int, TimelineMarker]:
         return {frame_idx: self._entries[frame_idx].marker for frame_idx in sorted(self._entries)}
 

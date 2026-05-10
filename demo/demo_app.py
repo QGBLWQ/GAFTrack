@@ -22,7 +22,7 @@ from PyQt5.QtWidgets import (
 )
 
 from demo.config_loader import load_client_config
-from demo.playback_cache import PlaybackCache
+from demo.playback_cache import PlaybackCache, TimelineMarker, classify_difference_marker, compute_iou_xywh
 from demo.remote_client import RemoteClient
 from demo.roi_selector import RoiSelectorDialog
 from demo.runtime_log import DemoRuntimeLogger
@@ -33,7 +33,7 @@ from demo.widgets import (
     PlaybackTimeline,
     VideoPanel,
     concat_modalities,
-    draw_bbox,
+    draw_bbox_overlays,
     read_rgb,
     to_qpixmap,
 )
@@ -44,16 +44,51 @@ MODEL_COLORS = {
     "full_gafm": (0, 255, 0),
     "baseline": (255, 120, 0),
 }
+GT_COLOR = (0, 255, 255)
+
+INIT_MODE_DATASET = "dataset_init"
+INIT_MODE_MANUAL = "manual_roi"
+
+UI_TEXT = {
+    "window_title": "GAFTrack 跟踪演示系统",
+    "play_button": "播放",
+    "pause_button": "暂停",
+    "reset_button": "重置",
+    "compare_checkbox": "对比模式",
+    "gate_checkbox": "显示门控",
+    "curve_checkbox": "显示曲线",
+    "sequence_label": "序列",
+    "sequence_status": "序列：",
+    "frame_status": "帧号：",
+    "server_status_unknown": "服务器：未知",
+    "server_status_connected": "服务器：已连接",
+    "server_status_disconnected": "服务器：未连接",
+    "hint_connect_ssh": "如未连接，请先建立 SSH 隧道",
+    "hint_connected": "连接正常，可直接启动演示",
+    "full_panel_title": "完整 GAFM",
+    "baseline_panel_title": "基线模型",
+    "full_info_title": "完整 GAFM 信息",
+    "baseline_info_title": "基线模型信息",
+    "no_frame": "暂无画面",
+    "no_sequence_selected": "未选择序列",
+    "demo_error_title": "演示错误",
+    "track_error_title": "跟踪错误",
+    "server_warning_title": "服务器未连接",
+    "server_connected_message": "服务器连接成功",
+    "server_baseline_failed_prefix": "基线模型初始化失败：",
+    "playback_finished": "播放结束",
+    "argparse_description": "启动本地 PyQt5 演示程序",
+}
 
 
 def build_startup_status_text(stage: str) -> str:
     labels = {
-        "idle": "绌洪棽",
+        "idle": "空闲",
         "health": "Connecting to server",
         "full_init": "Initializing full model",
         "baseline_init": "Initializing baseline model",
         "ready": "Running",
-        "error": "閿欒",
+        "error": "错误",
         "buffering": "Buffering",
         "refill": "Refilling buffer",
     }
@@ -99,8 +134,8 @@ class DemoWindow(QMainWindow):
     def __init__(self, client_cfg):
         super().__init__()
         self.client_cfg = client_cfg["client"]
-        self.setWindowTitle("GAFTrack 璺熻釜婕旂ず绯荤粺")
-        self.remote = RemoteClient(self.client_cfg["api_base_url"])
+        self.setWindowTitle(UI_TEXT["window_title"])
+        self.remote = RemoteClient(self.client_cfg["api_base_url"], self.client_cfg.get("ssh_tunnel"))
         self.resolver = SequenceResolver(self.client_cfg["dataset_root"])
         self.log_path = str((Path(__file__).resolve().parents[1] / "debug_output" / "demo_runtime.log").resolve())
         self.logger = DemoRuntimeLogger(self.log_path)
@@ -126,6 +161,8 @@ class DemoWindow(QMainWindow):
         self.buffer_low_watermark = int(self.client_cfg["buffer_low_watermark"])
         self.buffer_high_watermark = int(self.client_cfg["buffer_high_watermark"])
         self.playback_cache = PlaybackCache()
+        self.init_mode = INIT_MODE_DATASET
+        self.gt_compare_enabled = True
         self.playback_state = "live_paused"
         self.replay_cursor: int | None = None
         self.initial_buffer_target = min(
@@ -156,19 +193,23 @@ class DemoWindow(QMainWindow):
             idx = self.sequence_combo.findText(self.client_cfg["default_sequence"])
             if idx >= 0:
                 self.sequence_combo.setCurrentIndex(idx)
+        self.init_mode_combo = QComboBox()
+        self.init_mode_combo.addItem("Dataset init.txt", INIT_MODE_DATASET)
+        self.init_mode_combo.addItem("Manual ROI", INIT_MODE_MANUAL)
         self.connect_button = QPushButton("Connect Server")
         self.retry_button = QPushButton("Retry Health Check")
         self.start_button = QPushButton("Start")
-        self.pause_button = QPushButton("鏆傚仠")
-        self.reset_button = QPushButton("閲嶇疆")
-        self.compare_checkbox = QCheckBox("瀵规瘮妯″紡")
+        self.pause_button = QPushButton(UI_TEXT["play_button"])
+        self.reset_button = QPushButton(UI_TEXT["reset_button"])
+        self.compare_checkbox = QCheckBox(UI_TEXT["compare_checkbox"])
         self.compare_checkbox.setChecked(bool(self.client_cfg["compare_mode"]))
-        self.gate_checkbox = QCheckBox("鏄剧ず闂ㄦ帶")
+        self.gate_checkbox = QCheckBox(UI_TEXT["gate_checkbox"])
         self.gate_checkbox.setChecked(bool(self.client_cfg["show_gate_weights"]))
-        self.curve_checkbox = QCheckBox("鏄剧ず鏇茬嚎")
+        self.curve_checkbox = QCheckBox(UI_TEXT["curve_checkbox"])
         self.curve_checkbox.setChecked(bool(self.client_cfg["show_gate_curve"]))
         for widget in [
-            QLabel("搴忓垪"), self.sequence_combo,
+            QLabel(UI_TEXT["sequence_label"]), self.sequence_combo,
+            QLabel("Init Mode"), self.init_mode_combo,
             self.connect_button, self.retry_button,
             self.start_button, self.pause_button, self.reset_button,
             self.compare_checkbox, self.gate_checkbox, self.curve_checkbox,
@@ -178,11 +219,11 @@ class DemoWindow(QMainWindow):
         main_layout.addLayout(controls)
 
         status_row = QHBoxLayout()
-        self.sequence_status = QLabel("搴忓垪锛?")
-        self.frame_status = QLabel("甯у彿锛?")
+        self.sequence_status = QLabel(UI_TEXT["sequence_status"])
+        self.frame_status = QLabel(UI_TEXT["frame_status"])
         self.mode_status = QLabel("Mode: Compare")
-        self.server_status = QLabel("鏈嶅姟鍣細鏈煡")
-        self.hint_label = QLabel("濡傛湭杩炴帴锛岃鍏堝缓绔?SSH 闅ч亾")
+        self.server_status = QLabel(UI_TEXT["server_status_unknown"])
+        self.hint_label = QLabel(UI_TEXT["hint_connect_ssh"])
         for label in [self.sequence_status, self.frame_status, self.mode_status, self.server_status, self.hint_label]:
             label.setStyleSheet("font-weight: 600; padding: 4px 12px;")
             status_row.addWidget(label)
@@ -190,10 +231,10 @@ class DemoWindow(QMainWindow):
         main_layout.addLayout(status_row)
 
         content_layout = QGridLayout()
-        self.full_panel = VideoPanel("瀹屾暣 GAFM")
-        self.base_panel = VideoPanel("鍩虹嚎妯″瀷")
-        self.full_info = InfoPanel("瀹屾暣 GAFM 淇℃伅")
-        self.base_info = InfoPanel("鍩虹嚎妯″瀷淇℃伅")
+        self.full_panel = VideoPanel(UI_TEXT["full_panel_title"])
+        self.base_panel = VideoPanel(UI_TEXT["baseline_panel_title"])
+        self.full_info = InfoPanel(UI_TEXT["full_info_title"])
+        self.base_info = InfoPanel(UI_TEXT["baseline_info_title"])
         self.curve_widget = GateCurveWidget()
         self.timeline = PlaybackTimeline()
 
@@ -219,48 +260,86 @@ class DemoWindow(QMainWindow):
         self.timeline.preview_requested.connect(self._handle_timeline_preview)
         self.timeline.seek_committed.connect(self._handle_timeline_seek)
 
+        self.init_mode = self._selected_init_mode()
+        self.gt_compare_enabled = self.init_mode == INIT_MODE_DATASET
         self._sync_compare_visibility(self.compare_checkbox.isChecked())
         self._sync_curve_visibility(self.curve_checkbox.isChecked())
+        self._sync_play_pause_button()
         self.status.showMessage(f"Loaded {len(sequence_names)} valid sequences")
-        self._update_header_status("绌洪棽")
+        self._update_header_status("空闲")
         self.check_server_health(show_popup=False)
         self.health_timer.start(int(self.client_cfg.get("health_check_interval_ms", 3000)))
+
+    def _selected_init_mode(self) -> str:
+        mode = self.init_mode_combo.currentData()
+        if mode in {INIT_MODE_DATASET, INIT_MODE_MANUAL}:
+            return mode
+        return INIT_MODE_DATASET
+
+    def _resolve_dataset_init_bbox(self, sequence) -> list[float]:
+        if getattr(sequence, "initial_bbox_error", None):
+            raise RuntimeError(sequence.initial_bbox_error)
+        bbox = getattr(sequence, "initial_bbox", None)
+        if bbox is None:
+            raise RuntimeError("Current sequence does not provide a usable init.txt startup bbox")
+        return [float(value) for value in bbox]
+
+    def _pick_manual_bbox(self, sequence) -> list[float] | None:
+        visible = read_rgb(sequence.visible_frames[0])
+        infrared = read_rgb(sequence.infrared_frames[0])
+        first_frame = concat_modalities(visible, infrared)
+        selector = RoiSelectorDialog(to_qpixmap(first_frame))
+        if selector.exec_() != selector.Accepted:
+            return None
+        bbox = selector.get_bbox()
+        if bbox is None:
+            raise RuntimeError("No target selected")
+        return list(bbox)
 
     def start_demo(self):
         try:
             seq_name = self.sequence_combo.currentText()
             if not seq_name:
-                raise RuntimeError("鏈€夋嫨搴忓垪")
-            self.sequence = self.resolver.resolve(seq_name)
-            visible = read_rgb(self.sequence.visible_frames[0])
-            infrared = read_rgb(self.sequence.infrared_frames[0])
-            first_frame = concat_modalities(visible, infrared)
-            selector = RoiSelectorDialog(to_qpixmap(first_frame))
-            if selector.exec_() != selector.Accepted:
-                return
-            bbox = selector.get_bbox()
+                raise RuntimeError(UI_TEXT["no_sequence_selected"])
+            sequence = self.resolver.resolve(seq_name)
+            selected_init_mode = self._selected_init_mode()
+            if selected_init_mode == INIT_MODE_DATASET:
+                bbox = self._resolve_dataset_init_bbox(sequence)
+            else:
+                bbox = self._pick_manual_bbox(sequence)
             if bbox is None:
-                raise RuntimeError("No target selected")
+                return
             self.reset_demo(keep_status=True)
-            self.sequence = self.resolver.resolve(seq_name)
+            self.sequence = sequence
             self.current_bbox = bbox
+            self.init_mode = selected_init_mode
+            self.gt_compare_enabled = selected_init_mode == INIT_MODE_DATASET
             self.compare_requested = self.compare_checkbox.isChecked()
             self.baseline_failed = False
             self.baseline_error = ""
             self.health_timer.stop()
             self._set_start_controls_enabled(False)
-            self.logger.log("start_clicked", seq_name=seq_name, compare_requested=self.compare_requested)
+            self.logger.log(
+                "start_clicked",
+                seq_name=seq_name,
+                compare_requested=self.compare_requested,
+                init_mode=self.init_mode,
+                gt_compare_enabled=self.gt_compare_enabled,
+            )
             self._start_startup_worker(seq_name, bbox)
         except Exception as exc:
-            self.server_connected = False
             self.logger.log("start_failed_before_worker", error=str(exc))
-            QMessageBox.critical(self, "婕旂ず閿欒", str(exc))
-            self._update_header_status("閿欒")
+            QMessageBox.critical(self, UI_TEXT["demo_error_title"], str(exc))
+            self._update_header_status("错误")
 
     def pause_demo(self):
+        if self.playback_state == "live_finished":
+            self.reset_demo()
+            return
         if self.timer.isActive():
             self.timer.stop()
             self.playback_state = "live_paused"
+            self._sync_play_pause_button()
             self._update_header_status("Paused")
         elif self.sequence is not None and self.buffer_ready:
             interval_ms = build_timer_interval_ms(self.display_fps)
@@ -269,6 +348,7 @@ class DemoWindow(QMainWindow):
             else:
                 self.playback_state = "live_playing"
             self.timer.start(interval_ms)
+            self._sync_play_pause_button()
             self._update_header_status("Running")
 
     def reset_demo(self, keep_status: bool = False):
@@ -292,6 +372,8 @@ class DemoWindow(QMainWindow):
         self.current_bbox = None
         self.latest_outputs = {}
         self.compare_requested = self.compare_checkbox.isChecked()
+        self.init_mode = self._selected_init_mode() if hasattr(self, "init_mode_combo") else INIT_MODE_DATASET
+        self.gt_compare_enabled = self.init_mode == INIT_MODE_DATASET
         self.baseline_failed = False
         self.baseline_error = ""
         self.playback_state = "live_paused"
@@ -305,11 +387,12 @@ class DemoWindow(QMainWindow):
         self.buffer_ready = False
         self.curve_widget.clear()
         self.timeline.clear()
-        self.full_panel.image_label.setText("鏆傛棤鐢婚潰")
-        self.base_panel.image_label.setText("鏆傛棤鐢婚潰")
-        self.full_info.update_info("-", "-", None, "绌洪棽", None, self.gate_checkbox.isChecked())
-        self.base_info.update_info("-", "-", None, "绌洪棽", None, False)
+        self.full_panel.image_label.setText(UI_TEXT["no_frame"])
+        self.base_panel.image_label.setText(UI_TEXT["no_frame"])
+        self.full_info.update_info("-", "-", None, "空闲", None, self.gate_checkbox.isChecked(), None)
+        self.base_info.update_info("-", "-", None, "空闲", None, False, None)
         self._set_start_controls_enabled(True)
+        self._sync_play_pause_button()
         self.health_timer.start(int(self.client_cfg.get("health_check_interval_ms", 3000)))
         if not keep_status:
             self._update_header_status("Reset")
@@ -328,7 +411,8 @@ class DemoWindow(QMainWindow):
         if next_frame >= self.sequence.frame_count:
             self.timer.stop()
             self.playback_state = "live_finished"
-            self._update_header_status("鎾斁缁撴潫")
+            self._sync_play_pause_button()
+            self._update_header_status("播放结束")
             return
         if next_frame not in self.result_buffer_full:
             self.playback_state = "live_buffering"
@@ -341,7 +425,13 @@ class DemoWindow(QMainWindow):
         if self.compare_requested and not self.baseline_failed and next_frame in self.result_buffer_baseline:
             self.latest_outputs["baseline"] = self.result_buffer_baseline.pop(next_frame)
         self.next_display_frame += 1
-        self.render_current_frame()
+        try:
+            self.render_current_frame()
+        except Exception as exc:
+            self.logger.log("render_failed", frame_idx=self.frame_idx, error=str(exc))
+            self.timer.stop()
+            self._update_header_status("Render Error")
+            return
         self.playback_state = "live_playing"
         self._update_header_status("Running")
         self._maybe_request_more_batches()
@@ -353,6 +443,7 @@ class DemoWindow(QMainWindow):
             bbox,
             self.compare_requested,
             self.log_path,
+            self.client_cfg.get("ssh_tunnel"),
         )
         self.startup_worker.stage_changed.connect(self._handle_startup_stage)
         self.startup_worker.startup_ready.connect(self._handle_startup_ready)
@@ -372,6 +463,7 @@ class DemoWindow(QMainWindow):
             model_key,
             self.log_path,
             self.sequence.seq_name if self.sequence is not None else "",
+            self.client_cfg.get("ssh_tunnel"),
         )
         worker.batch_ready.connect(self._handle_batch_ready)
         worker.error_raised.connect(self._handle_batch_error)
@@ -402,10 +494,11 @@ class DemoWindow(QMainWindow):
         self.replay_cursor = None
         self.playback_cache.clear()
         self.timeline.clear()
+        self._sync_play_pause_button()
         self._update_header_status(build_startup_status_text("buffering"))
         self.render_current_frame()
         if self.baseline_failed:
-            self.status.showMessage(f"鍩虹嚎妯″瀷鍒濆鍖栧け璐ワ細{self.baseline_error}")
+            self.status.showMessage(f"{UI_TEXT['server_baseline_failed_prefix']}{self.baseline_error}")
         self._prime_initial_batches()
 
     def _prime_initial_batches(self):
@@ -417,7 +510,7 @@ class DemoWindow(QMainWindow):
         self.server_connected = False
         self._set_start_controls_enabled(True)
         self._update_header_status(build_startup_status_text("error"))
-        QMessageBox.critical(self, "婕旂ず閿欒", message)
+        QMessageBox.critical(self, UI_TEXT["demo_error_title"], message)
 
     def _clear_startup_worker(self):
         self.startup_worker = None
@@ -438,8 +531,8 @@ class DemoWindow(QMainWindow):
     def _handle_batch_error(self, message: str):
         self.timer.stop()
         self.logger.log("ui_batch_error", frame_idx=self.frame_idx, error=message, sessions=self.sessions)
-        self._update_header_status("閿欒")
-        QMessageBox.critical(self, "璺熻釜閿欒", message)
+        self._update_header_status("错误")
+        QMessageBox.critical(self, UI_TEXT["track_error_title"], message)
 
     def _clear_batch_worker(self, model_key: str):
         self.fetch_workers.pop(model_key, None)
@@ -457,6 +550,7 @@ class DemoWindow(QMainWindow):
             interval_ms = build_timer_interval_ms(self.display_fps)
             self.timer.start(interval_ms)
             self.playback_state = "live_playing"
+            self._sync_play_pause_button()
             self._update_header_status("Running")
 
     def _maybe_request_more_batches(self):
@@ -476,6 +570,7 @@ class DemoWindow(QMainWindow):
         if self.timer.isActive():
             self.timer.stop()
         self.playback_state = "timeline_preview"
+        self._sync_play_pause_button()
         self._show_cached_frame(frame_idx)
         self._update_header_status("Timeline Preview")
 
@@ -483,6 +578,7 @@ class DemoWindow(QMainWindow):
         if self.timer.isActive():
             self.timer.stop()
         self.playback_state = "timeline_preview"
+        self._sync_play_pause_button()
         self._show_cached_frame(frame_idx)
 
     def _handle_timeline_seek(self, frame_idx: int):
@@ -491,8 +587,21 @@ class DemoWindow(QMainWindow):
         self.frame_idx = frame_idx
         self.replay_cursor = frame_idx + 1
         self.playback_state = "live_paused"
+        self._sync_play_pause_button()
         self._show_cached_frame(frame_idx)
         self._update_header_status("Paused")
+
+    def _sync_play_pause_button(self):
+        pause_button = self.__dict__.get("pause_button")
+        if pause_button is None:
+            return
+        if self.__dict__.get("playback_state") == "live_finished":
+            pause_button.setText(UI_TEXT["reset_button"])
+            return
+        if self.timer.isActive():
+            pause_button.setText(UI_TEXT["pause_button"])
+        else:
+            pause_button.setText(UI_TEXT["play_button"])
 
     def _advance_cached_playback(self) -> bool:
         if self.replay_cursor is None or not self._has_cached_frame(self.replay_cursor):
@@ -513,16 +622,152 @@ class DemoWindow(QMainWindow):
             return False
         return True
 
+    def _build_gt_compare_snapshot(self, full_output: dict, baseline_output: dict | None) -> dict:
+        snapshot = {
+            "gt_bbox": None,
+            "iou_full": None,
+            "iou_baseline": None,
+            "delta_iou": None,
+            "marker": TimelineMarker.NEUTRAL,
+        }
+
+        if not self.__dict__.get("gt_compare_enabled", True):
+            return snapshot
+
+        ground_truth_boxes = getattr(self.sequence, "ground_truth_boxes", None)
+        if not ground_truth_boxes or not 0 <= self.frame_idx < len(ground_truth_boxes):
+            return snapshot
+
+        gt_bbox = ground_truth_boxes[self.frame_idx]
+        iou_full = compute_iou_xywh(full_output.get("bbox"), gt_bbox)
+        iou_baseline = None
+        delta_iou = None
+        marker = TimelineMarker.NEUTRAL
+
+        if baseline_output is not None:
+            iou_baseline = compute_iou_xywh(baseline_output.get("bbox"), gt_bbox)
+            delta_iou = iou_full - iou_baseline
+            marker = classify_difference_marker(delta_iou, self.difference_iou_threshold)
+
+        snapshot.update(
+            {
+                "gt_bbox": gt_bbox,
+                "iou_full": iou_full,
+                "iou_baseline": iou_baseline,
+                "delta_iou": delta_iou,
+                "marker": marker,
+            }
+        )
+        return snapshot
+
+    def _cache_rendered_frame(
+        self,
+        full_frame,
+        baseline_frame,
+        full_output: dict,
+        baseline_output: dict | None,
+        full_status: str,
+        baseline_status: str,
+        compare_snapshot: dict | None = None,
+    ) -> None:
+        if compare_snapshot is None:
+            compare_snapshot = self._build_gt_compare_snapshot(full_output, baseline_output)
+
+        full_bbox = full_output.get("bbox")
+        baseline_bbox = baseline_output.get("bbox") if baseline_output is not None else None
+        iou_full = compare_snapshot["iou_full"]
+        iou_baseline = compare_snapshot["iou_baseline"]
+        delta_iou = compare_snapshot["delta_iou"]
+        marker = compare_snapshot["marker"]
+
+        frame_text = f"{self.frame_idx}/{self.sequence.frame_count - 1}"
+        full_info = {
+            "sequence_name": self.sequence.seq_name,
+            "frame_text": frame_text,
+            "score": full_output.get("best_score"),
+            "status": full_status,
+            "gate_weights": full_output.get("gate_weights"),
+            "gate_enabled": self.gate_checkbox.isChecked(),
+            "bbox": full_bbox,
+            "iou": iou_full,
+        }
+        baseline_info = None
+        if baseline_frame is not None:
+            baseline_info = {
+                "sequence_name": self.sequence.seq_name,
+                "frame_text": frame_text,
+                "score": baseline_output.get("best_score") if baseline_output is not None else None,
+                "status": baseline_status,
+                "gate_weights": baseline_output.get("gate_weights") if baseline_output is not None else None,
+                "gate_enabled": False,
+                "bbox": baseline_bbox,
+                "iou": iou_baseline,
+            }
+
+        self.playback_cache.store_frame(
+            self.frame_idx,
+            full_frame,
+            baseline_frame,
+            full_info,
+            baseline_info,
+            marker,
+            iou_full,
+            iou_baseline,
+            delta_iou,
+        )
+
+        cached_range = self.playback_cache.cached_range()
+        if cached_range is not None:
+            self.timeline.set_cached_range(*cached_range)
+            self.timeline.setValue(self.frame_idx)
+        marker_map = self.playback_cache.marker_map() if self.__dict__.get("gt_compare_enabled", True) else {}
+        self.timeline.set_marker_map(marker_map)
+
     def _show_cached_frame(self, frame_idx: int):
         if not self._has_cached_frame(frame_idx):
             return
         entry = self.playback_cache.get_entry(frame_idx)
+        full_frame = self.playback_cache.get_frame_image(frame_idx, "full_gafm")
+        baseline_frame = self.playback_cache.get_frame_image(frame_idx, "baseline")
         self.frame_idx = frame_idx
-        self.latest_outputs = {"full_gafm": entry.full_info}
-        if entry.baseline_info is not None:
-            self.latest_outputs["baseline"] = entry.baseline_info
-        if self.sequence is not None:
-            self.render_current_frame()
+        if full_frame is not None:
+            self.full_panel.set_frame(full_frame)
+        full_info = entry.full_info or {}
+        self.full_info.update_info(
+            full_info.get("sequence_name", "-"),
+            full_info.get("frame_text", "-"),
+            full_info.get("score"),
+            full_info.get("status", "-"),
+            full_info.get("gate_weights"),
+            bool(full_info.get("gate_enabled", False)),
+            full_info.get("iou"),
+        )
+
+        if self.compare_requested and not self.baseline_failed and entry.baseline_info is not None:
+            if baseline_frame is not None:
+                self.base_panel.set_frame(baseline_frame)
+            baseline_info = entry.baseline_info or {}
+            self.base_info.update_info(
+                baseline_info.get("sequence_name", "-"),
+                baseline_info.get("frame_text", "-"),
+                baseline_info.get("score"),
+                baseline_info.get("status", "-"),
+                baseline_info.get("gate_weights"),
+                bool(baseline_info.get("gate_enabled", False)),
+                baseline_info.get("iou"),
+            )
+
+        sequence_status = self.__dict__.get("sequence_status")
+        if sequence_status is not None:
+            sequence_status.setText(f"Sequence: {full_info.get('sequence_name', '-')}")
+        frame_status = self.__dict__.get("frame_status")
+        if frame_status is not None:
+            frame_status.setText(f"Frame: {full_info.get('frame_text', '-')}")
+        mode_status = self.__dict__.get("mode_status")
+        if mode_status is not None:
+            compare_state = build_compare_runtime_state(self.compare_requested, self.baseline_failed)
+            mode_status.setText(f"Mode: {compare_state['mode_label']}")
+        self.timeline.setValue(frame_idx)
 
     def render_current_frame(self):
         if self.sequence is None:
@@ -533,15 +778,26 @@ class DemoWindow(QMainWindow):
 
         initial_state = build_initial_render_state(self.current_bbox, self.compare_requested, self.baseline_failed)
         full_output = self.latest_outputs.get("full_gafm", {"bbox": initial_state["full_bbox"]})
-        frame_full = draw_bbox(base_frame, full_output.get("bbox", initial_state["full_bbox"]), MODEL_COLORS["full_gafm"], "瀹屾暣 GAFM")
+        baseline_output = self.latest_outputs.get("baseline")
+        compare_snapshot = self._build_gt_compare_snapshot(full_output, baseline_output)
+
+        full_overlays = []
+        if compare_snapshot["gt_bbox"] is not None:
+            full_overlays.append({"bbox": compare_snapshot["gt_bbox"], "color": GT_COLOR, "label": "GT"})
+        full_overlays.append(
+            {"bbox": full_output.get("bbox", initial_state["full_bbox"]), "color": MODEL_COLORS["full_gafm"], "label": "Full"}
+        )
+        frame_full = draw_bbox_overlays(base_frame, full_overlays)
         self.full_panel.set_frame(frame_full)
+        full_status = build_startup_status_text("refill") if not self.buffer_ready else "Running"
         self.full_info.update_info(
             self.sequence.seq_name,
             f"{self.frame_idx}/{self.sequence.frame_count - 1}",
             full_output.get("best_score"),
-            build_startup_status_text("refill") if not self.buffer_ready else "Running",
+            full_status,
             full_output.get("gate_weights"),
             self.gate_checkbox.isChecked(),
+            compare_snapshot["iou_full"],
         )
 
         self.curve_widget.set_enabled_state(self.curve_checkbox.isChecked())
@@ -549,18 +805,38 @@ class DemoWindow(QMainWindow):
             self.curve_widget.push(full_output.get("gate_weights"))
 
         compare_state = build_compare_runtime_state(self.compare_requested, self.baseline_failed)
-        if compare_state["show_baseline_panel"] and self.base_panel.isVisible():
-            base_output = self.latest_outputs.get("baseline", {"bbox": initial_state["baseline_bbox"]})
-            frame_base = draw_bbox(base_frame, base_output.get("bbox", initial_state["baseline_bbox"]), MODEL_COLORS["baseline"], "鍩虹嚎妯″瀷")
-            self.base_panel.set_frame(frame_base)
+        frame_base = None
+        baseline_status = compare_state["baseline_status"]
+        if compare_state["show_baseline_panel"]:
+            base_output = baseline_output or {"bbox": initial_state["baseline_bbox"]}
+            baseline_overlays = []
+            if compare_snapshot["gt_bbox"] is not None:
+                baseline_overlays.append({"bbox": compare_snapshot["gt_bbox"], "color": GT_COLOR, "label": "GT"})
+            baseline_overlays.append(
+                {"bbox": base_output.get("bbox", initial_state["baseline_bbox"]), "color": MODEL_COLORS["baseline"], "label": "Base"}
+            )
+            frame_base = draw_bbox_overlays(base_frame, baseline_overlays)
+            if self.base_panel.isVisible():
+                self.base_panel.set_frame(frame_base)
             self.base_info.update_info(
                 self.sequence.seq_name,
                 f"{self.frame_idx}/{self.sequence.frame_count - 1}",
                 base_output.get("best_score"),
-                compare_state["baseline_status"],
+                baseline_status,
                 None,
                 False,
+                compare_snapshot["iou_baseline"],
             )
+
+        self._cache_rendered_frame(
+            frame_full,
+            frame_base,
+            full_output,
+            baseline_output,
+            full_status,
+            baseline_status,
+            compare_snapshot,
+        )
 
         self.sequence_status.setText(f"Sequence: {self.sequence.seq_name}")
         self.frame_status.setText(f"Frame: {self.frame_idx}/{self.sequence.frame_count - 1}")
@@ -577,6 +853,7 @@ class DemoWindow(QMainWindow):
     def _set_start_controls_enabled(self, enabled: bool):
         self.start_button.setEnabled(enabled)
         self.sequence_combo.setEnabled(enabled)
+        self.init_mode_combo.setEnabled(enabled)
         self.compare_checkbox.setEnabled(enabled)
         self.connect_button.setEnabled(enabled)
         self.retry_button.setEnabled(enabled)
@@ -588,25 +865,25 @@ class DemoWindow(QMainWindow):
         try:
             self.remote.health()
             self.server_connected = True
-            self.server_status.setText("Server: Connected")
-            self.hint_label.setText("Connection healthy; you can start the demo directly")
+            self.server_status.setText(UI_TEXT["server_status_connected"])
+            self.hint_label.setText(UI_TEXT["hint_connected"])
             if show_popup:
-                self.status.showMessage("Server connection successful")
+                self.status.showMessage(UI_TEXT["server_connected_message"])
         except Exception as exc:
             self.server_connected = False
             self.logger.log("health_check_failed", error=str(exc))
-            self.server_status.setText("Server: Disconnected")
-            self.hint_label.setText("濡傛湭杩炴帴锛岃鍏堝缓绔?SSH 闅ч亾")
+            self.server_status.setText(UI_TEXT["server_status_disconnected"])
+            self.hint_label.setText(UI_TEXT["hint_connect_ssh"])
             if show_popup:
                 QMessageBox.warning(
                     self,
-                    "鏈嶅姟鍣ㄦ湭杩炴帴",
-                    f"{exc}\n\n璇峰厛鍦ㄥ彟涓€涓粓绔缓绔?SSH 闅ч亾锛歕nssh -N -L 8010:127.0.0.1:8010 -p 32505 root@connect.westc.seetacloud.com",
+                    UI_TEXT["server_warning_title"],
+                    f"{exc}\n\n请先在另一个终端建立 SSH 隧道：\n{self.remote.tunnel_command}",
                 )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="鍚姩鏈湴 PyQt5 婕旂ず绋嬪簭")
+    parser = argparse.ArgumentParser(description=UI_TEXT["argparse_description"])
     parser.add_argument("--config", type=str, default=None, help="Client config file path")
     args = parser.parse_args()
 

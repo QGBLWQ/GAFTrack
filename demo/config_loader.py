@@ -91,4 +91,15 @@ def load_client_config(config_path: str | None = None) -> Dict[str, Any]:
         raise ConfigError("client.difference_iou_threshold must be a numeric value") from exc
     if not 0.0 <= client["difference_iou_threshold"] <= 1.0:
         raise ConfigError("client.difference_iou_threshold must be within [0.0, 1.0]")
+
+    tunnel = client.get("ssh_tunnel")
+    if isinstance(tunnel, dict):
+        tunnel.setdefault("host", "127.0.0.1")
+        tunnel.setdefault("port", 22)
+        tunnel.setdefault("user", "root")
+        tunnel.setdefault("local_port", int(client.get("api_base_url", "http://127.0.0.1:8010").rsplit(":", 1)[-1].rstrip("/")))
+        tunnel.setdefault("remote_port", tunnel["local_port"])
+    else:
+        client["ssh_tunnel"] = None
+
     return {"client": client, "config_path": str(path)}

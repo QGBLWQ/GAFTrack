@@ -24,17 +24,23 @@ def concat_modalities(visible: np.ndarray, infrared: np.ndarray) -> np.ndarray:
     return np.concatenate([visible, divider, infrared], axis=1)
 
 
-def draw_bbox(frame: np.ndarray, bbox: Optional[Sequence[float]], color=(0, 255, 0), label: str | None = None) -> np.ndarray:
+def draw_bbox_overlays(frame: np.ndarray, overlays) -> np.ndarray:
     canvas = frame.copy()
-    if bbox is None:
-        return canvas
-    x, y, w, h = [int(v) for v in bbox]
     offset = frame.shape[1] // 2 + 3
-    cv2.rectangle(canvas, (x, y), (x + w, y + h), color, 3)
-    cv2.rectangle(canvas, (x + offset, y), (x + w + offset, y + h), color, 3)
-    if label:
-        cv2.putText(canvas, label, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
+
+    for overlay_idx, overlay in enumerate(overlays):
+        bbox = overlay.get("bbox")
+        if bbox is None:
+            continue
+        color = overlay["color"]
+        label = overlay.get("label")
+        x, y, w, h = [int(v) for v in bbox]
+        cv2.rectangle(canvas, (x, y), (x + w, y + h), color, 3)
+        cv2.rectangle(canvas, (x + offset, y), (x + w + offset, y + h), color, 3)
+        if label:
+            cv2.putText(canvas, label, (12, 28 + overlay_idx * 24), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
     return canvas
+
 
 
 def to_qpixmap(frame: np.ndarray) -> QPixmap:
@@ -257,6 +263,7 @@ class InfoPanel(QFrame):
         self.frame_label = QLabel("帧号：-")
         self.score_label = QLabel("置信分数：-")
         self.status_label = QLabel("状态：空闲")
+        self.iou_label = QLabel("IoU：-")
         self.gate_bar = GateBarWidget()
         layout = QVBoxLayout(self)
         layout.addWidget(self.title)
@@ -264,13 +271,24 @@ class InfoPanel(QFrame):
         layout.addWidget(self.frame_label)
         layout.addWidget(self.score_label)
         layout.addWidget(self.status_label)
+        layout.addWidget(self.iou_label)
         layout.addWidget(self.gate_bar)
 
-    def update_info(self, sequence_name: str, frame_text: str, score: Optional[float], status: str, gate_weights: Optional[Sequence[float]], gate_enabled: bool):
+    def update_info(
+        self,
+        sequence_name: str,
+        frame_text: str,
+        score: Optional[float],
+        status: str,
+        gate_weights: Optional[Sequence[float]],
+        gate_enabled: bool,
+        iou: Optional[float] = None,
+    ) -> None:
         self.sequence_label.setText(f"序列：{sequence_name or '-'}")
         self.frame_label.setText(f"帧号：{frame_text}")
         self.score_label.setText("置信分数：-" if score is None else f"置信分数：{score:.3f}")
         self.status_label.setText(f"状态：{status}")
+        self.iou_label.setText("IoU：-" if iou is None else f"IoU：{iou:.3f}")
         self.gate_bar.setVisible(gate_enabled)
         self.gate_bar.set_values(gate_weights if gate_enabled else None)
 

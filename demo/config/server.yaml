@@ -1,0 +1,16 @@
+server:
+  host: "0.0.0.0"
+  port: 8010
+  project_root: "/root/autodl-tmp/mplt_baseline/MPLT"
+  dataset_root: "/root/autodl-tmp/mplt/data/lasher/testingset"
+  checkpoint_root: "/root/autodl-tmp/mplt_baseline/MPLT/output/checkpoints"
+
+models:
+  full_gafm:
+    display_name: "Full GAFM"
+    yaml_name: "ablation_1_full_gafm"
+    checkpoint_path: "/root/autodl-tmp/mplt_baseline/MPLT/output/checkpoints/train/gaftrack/ablation_1_full_gafm/GAFTrack_ep0015.pth.tar"
+  baseline:
+    display_name: "Baseline"
+    yaml_name: "ablation_4_simple_average"
+    checkpoint_path: "/root/autodl-tmp/mplt_baseline/MPLT/output/checkpoints/train/gaftrack/ablation_4_simple_average/GAFTrack_ep0015.pth.tar"
