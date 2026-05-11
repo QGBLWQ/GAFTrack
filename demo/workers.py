@@ -81,36 +81,53 @@ class BatchFetchWorker(QThread):
         self.tunnel_cfg = tunnel_cfg
 
     def run(self) -> None:
-        try:
-            remote = RemoteClient(self.api_base_url, self.tunnel_cfg)
-            self.logger.log(
-                "batch_fetch_started",
-                seq_name=self.seq_name,
-                model_key=self.model_key,
-                session_id=self.session_id,
-                start_frame=self.start_frame,
-                batch_size=self.batch_size,
-            )
-            payload = remote.track_batch(self.session_id, self.start_frame, self.batch_size)
-            results = payload.get("results", [])
-            self.logger.log(
-                "batch_fetch_succeeded",
-                seq_name=self.seq_name,
-                model_key=self.model_key,
-                session_id=self.session_id,
-                start_frame=self.start_frame,
-                batch_size=self.batch_size,
-                result_count=len(results),
-            )
-            self.batch_ready.emit(self.model_key, self.start_frame, results)
-        except Exception as exc:
-            self.logger.log(
-                "batch_fetch_failed",
-                seq_name=self.seq_name,
-                model_key=self.model_key,
-                session_id=self.session_id,
-                start_frame=self.start_frame,
-                batch_size=self.batch_size,
-                error=str(exc),
-            )
-            self.error_raised.emit(str(exc))
+        last_error = None
+        for attempt in range(3):
+            try:
+                remote = RemoteClient(self.api_base_url, self.tunnel_cfg)
+                self.logger.log(
+                    "batch_fetch_started",
+                    seq_name=self.seq_name,
+                    model_key=self.model_key,
+                    session_id=self.session_id,
+                    start_frame=self.start_frame,
+                    batch_size=self.batch_size,
+                    attempt=attempt + 1,
+                )
+                payload = remote.track_batch(self.session_id, self.start_frame, self.batch_size)
+                results = payload.get("results", [])
+                self.logger.log(
+                    "batch_fetch_succeeded",
+                    seq_name=self.seq_name,
+                    model_key=self.model_key,
+                    session_id=self.session_id,
+                    start_frame=self.start_frame,
+                    batch_size=self.batch_size,
+                    result_count=len(results),
+                )
+                self.batch_ready.emit(self.model_key, self.start_frame, results)
+                return
+            except Exception as exc:
+                last_error = exc
+                self.logger.log(
+                    "batch_fetch_retry",
+                    seq_name=self.seq_name,
+                    model_key=self.model_key,
+                    session_id=self.session_id,
+                    start_frame=self.start_frame,
+                    batch_size=self.batch_size,
+                    attempt=attempt + 1,
+                    error=str(exc),
+                )
+                if attempt < 2:
+                    self.msleep(1000 * (attempt + 1))
+        self.logger.log(
+            "batch_fetch_failed",
+            seq_name=self.seq_name,
+            model_key=self.model_key,
+            session_id=self.session_id,
+            start_frame=self.start_frame,
+            batch_size=self.batch_size,
+            error=str(last_error),
+        )
+        self.error_raised.emit(str(last_error))

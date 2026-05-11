@@ -446,6 +446,7 @@ class DemoWindow(QMainWindow):
             self._update_header_status("播放结束")
             return
         if next_frame not in self.result_buffer_full:
+            self.timer.stop()
             self.playback_state = "live_buffering"
             self._update_header_status(build_startup_status_text("refill"))
             self.logger.log("buffer_underrun", frame_idx=next_frame)
@@ -557,6 +558,7 @@ class DemoWindow(QMainWindow):
                 self.next_fetch_frame_full = max(self.next_fetch_frame_full, next_frame)
             else:
                 self.next_fetch_frame_baseline = max(self.next_fetch_frame_baseline, next_frame)
+        self._maybe_resume_after_buffering()
         self._maybe_start_playback()
         self._maybe_request_more_batches()
 
@@ -568,6 +570,19 @@ class DemoWindow(QMainWindow):
 
     def _clear_batch_worker(self, model_key: str):
         self.fetch_workers.pop(model_key, None)
+
+    def _maybe_resume_after_buffering(self):
+        if self.playback_state != "live_buffering":
+            return
+        if self.next_display_frame not in self.result_buffer_full:
+            return
+        if self.compare_requested and not self.baseline_failed and "baseline" in self.sessions:
+            if self.next_display_frame not in self.result_buffer_baseline:
+                return
+        interval_ms = build_timer_interval_ms(self.display_fps)
+        self.timer.start(interval_ms)
+        self.playback_state = "live_playing"
+        self._update_header_status("Running")
 
     def _maybe_start_playback(self):
         full_available = len(self.result_buffer_full)
@@ -927,6 +942,23 @@ class DemoWindow(QMainWindow):
         self.score_checkbox.setEnabled(enabled)
         self.connect_button.setEnabled(enabled)
         self.retry_button.setEnabled(enabled)
+
+    def closeEvent(self, event) -> None:
+        self.health_timer.stop()
+        self.timer.stop()
+        if self.startup_worker is not None:
+            self.startup_worker.quit()
+            self.startup_worker.wait()
+        for worker in self.fetch_workers.values():
+            worker.quit()
+            worker.wait()
+        for session_id in list(self.sessions.values()):
+            try:
+                self.remote.close(session_id)
+            except Exception:
+                pass
+        self.sessions.clear()
+        event.accept()
 
     def _update_header_status(self, status_text: str):
         self.status.showMessage(status_text)

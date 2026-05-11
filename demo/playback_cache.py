@@ -72,8 +72,9 @@ def compute_iou_xywh(box_a: Sequence[float] | None, box_b: Sequence[float] | Non
 
 
 class PlaybackCache:
-    def __init__(self, jpeg_quality: int = 90):
+    def __init__(self, jpeg_quality: int = 90, max_entries: int = 500):
         self._jpeg_quality = int(jpeg_quality)
+        self._max_entries = max_entries
         self._entries: dict[int, CachedFrameEntry] = {}
 
     def clear(self) -> None:
@@ -91,6 +92,9 @@ class PlaybackCache:
         iou_baseline: float | None = None,
         delta_iou: float | None = None,
     ) -> None:
+        if len(self._entries) >= self._max_entries:
+            oldest = min(self._entries)
+            del self._entries[oldest]
         self._entries[frame_idx] = CachedFrameEntry(
             frame_idx=frame_idx,
             full_frame_bytes=self._encode_frame(full_frame),
