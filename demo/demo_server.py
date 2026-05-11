@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Any, Dict
 from urllib.parse import urlparse
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
 from demo.config_loader import load_server_config
 from demo.batch_utils import collect_batch_results
 from demo.model_registry import ModelRegistry
