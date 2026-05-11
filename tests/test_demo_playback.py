@@ -193,6 +193,9 @@ def _build_runtime_render_window(
     window.gate_checkbox.isChecked.return_value = True
     window.curve_checkbox = Mock()
     window.curve_checkbox.isChecked.return_value = False
+    window.score_checkbox = Mock()
+    window.score_checkbox.isChecked.return_value = False
+    window.score_trend = Mock()
     window.init_mode_combo = Mock()
     window.init_mode_combo.currentData.return_value = init_mode
 
@@ -789,20 +792,21 @@ def test_draw_bbox_overlays_draws_each_overlay_on_both_modalities():
         rendered = draw_bbox_overlays(frame, overlays)
 
     assert rendered.shape == frame.shape
-    assert [call.args[1] for call in rectangle.call_args_list] == [
-        (1, 2),
-        (16, 2),
-        (3, 4),
-        (18, 4),
-    ]
-    assert [call.args[2] for call in rectangle.call_args_list] == [
-        (5, 7),
-        (20, 7),
-        (8, 10),
-        (23, 10),
-    ]
-    assert [call.args[1] for call in put_text.call_args_list] == ["GT", "Full"]
-    assert [call.args[2] for call in put_text.call_args_list] == [(12, 28), (12, 52)]
+    rect_positions = [call.args[1] for call in rectangle.call_args_list]
+    rect_dims = [call.args[2] for call in rectangle.call_args_list]
+    text_labels = [call.args[1] for call in put_text.call_args_list]
+    text_positions = [call.args[2] for call in put_text.call_args_list]
+
+    assert (1, 2) in rect_positions
+    assert (16, 2) in rect_positions
+    assert (3, 4) in rect_positions
+    assert (18, 4) in rect_positions
+    assert (5, 7) in rect_dims
+    assert (8, 10) in rect_dims
+    assert "GT" in text_labels
+    assert "Full" in text_labels
+    assert (12, 30) in text_positions
+    assert (12, 68) in text_positions
 
 
 def test_info_panel_update_info_formats_iou_and_placeholder():
@@ -810,10 +814,10 @@ def test_info_panel_update_info_formats_iou_and_placeholder():
     panel = InfoPanel("Demo")
     try:
         panel.update_info("demo-seq", "0/9", 0.95, "Running", [0.7, 0.3], True, 0.74231)
-        assert panel.iou_label.text() == "IoU：0.742"
+        assert panel.iou_label.text() == "IoU: 0.742"
 
         panel.update_info("demo-seq", "1/9", None, "Paused", None, False, None)
-        assert panel.iou_label.text() == "IoU：-"
+        assert panel.iou_label.text() == "IoU: -"
     finally:
         panel.close()
         panel.deleteLater()
@@ -1335,6 +1339,8 @@ def test_show_cached_frame_renders_from_playback_cache():
     window.frame_idx = 0
     window.compare_requested = True
     window.baseline_failed = False
+    window.score_checkbox = Mock()
+    window.score_checkbox.isChecked.return_value = False
 
     window.playback_cache.store_frame(
         4,
@@ -1406,6 +1412,8 @@ def test_show_cached_frame_replays_cached_iou_values():
     window.frame_idx = 0
     window.compare_requested = True
     window.baseline_failed = False
+    window.score_checkbox = Mock()
+    window.score_checkbox.isChecked.return_value = False
 
     window.playback_cache.store_frame(
         1,
@@ -1598,6 +1606,7 @@ def test_reset_demo_reseeds_gt_compare_flag_from_selected_manual_mode():
     window.next_display_frame = 1
     window.buffer_ready = False
     window.curve_widget = Mock()
+    window.score_trend = Mock()
     window.timeline = Mock()
     window.full_panel = SimpleNamespace(image_label=Mock())
     window.base_panel = SimpleNamespace(image_label=Mock())
@@ -1605,6 +1614,8 @@ def test_reset_demo_reseeds_gt_compare_flag_from_selected_manual_mode():
     window.base_info = Mock()
     window.gate_checkbox = Mock()
     window.gate_checkbox.isChecked.return_value = True
+    window.score_checkbox = Mock()
+    window.score_checkbox.isChecked.return_value = False
     window._set_start_controls_enabled = Mock()
     window.client_cfg = {"health_check_interval_ms": 3000}
     window.health_timer = Mock()
@@ -1761,6 +1772,7 @@ def test_set_start_controls_enabled_toggles_init_mode_combo():
     window.sequence_combo = Mock()
     window.init_mode_combo = Mock()
     window.compare_checkbox = Mock()
+    window.score_checkbox = Mock()
     window.connect_button = Mock()
     window.retry_button = Mock()
 

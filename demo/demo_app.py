@@ -31,6 +31,7 @@ from demo.widgets import (
     GateCurveWidget,
     InfoPanel,
     PlaybackTimeline,
+    ScoreTrendWidget,
     VideoPanel,
     concat_modalities,
     draw_bbox_overlays,
@@ -41,10 +42,10 @@ from demo.workers import BatchFetchWorker, StartupWorker
 
 
 MODEL_COLORS = {
-    "full_gafm": (0, 255, 0),
-    "baseline": (255, 120, 0),
+    "full_gafm": (0, 255, 128),
+    "baseline": (255, 80, 80),
 }
-GT_COLOR = (0, 255, 255)
+GT_COLOR = (255, 255, 255)
 
 INIT_MODE_DATASET = "dataset_init"
 INIT_MODE_MANUAL = "manual_roi"
@@ -57,6 +58,7 @@ UI_TEXT = {
     "compare_checkbox": "对比模式",
     "gate_checkbox": "显示门控",
     "curve_checkbox": "显示曲线",
+    "score_checkbox": "Score Trend",
     "sequence_label": "序列",
     "sequence_status": "序列：",
     "frame_status": "帧号：",
@@ -181,6 +183,17 @@ class DemoWindow(QMainWindow):
 
         central = QWidget()
         self.setCentralWidget(central)
+        self.setStyleSheet("""
+            QMainWindow { background: #1a1a1a; }
+            QStatusBar { background: #252525; color: #cccccc; font-size: 12pt; }
+            QCheckBox { color: #e0e0e0; font-size: 12pt; }
+            QComboBox { background: #333; color: #e0e0e0; font-size: 12pt; }
+            QPushButton { background: #3a3a3a; color: #e0e0e0; border: 1px solid #555;
+                          border-radius: 4px; padding: 4px 12px; font-size: 12pt; }
+            QPushButton:hover { background: #4a4a4a; }
+            QPushButton:disabled { background: #2a2a2a; color: #666; }
+            QLabel { color: #e0e0e0; }
+        """)
         main_layout = QVBoxLayout(central)
 
         controls = QHBoxLayout()
@@ -207,12 +220,15 @@ class DemoWindow(QMainWindow):
         self.gate_checkbox.setChecked(bool(self.client_cfg["show_gate_weights"]))
         self.curve_checkbox = QCheckBox(UI_TEXT["curve_checkbox"])
         self.curve_checkbox.setChecked(bool(self.client_cfg["show_gate_curve"]))
+        self.score_checkbox = QCheckBox(UI_TEXT["score_checkbox"])
+        self.score_checkbox.setChecked(bool(self.client_cfg.get("show_score_trend", True)))
         for widget in [
             QLabel(UI_TEXT["sequence_label"]), self.sequence_combo,
             QLabel("Init Mode"), self.init_mode_combo,
             self.connect_button, self.retry_button,
             self.start_button, self.pause_button, self.reset_button,
             self.compare_checkbox, self.gate_checkbox, self.curve_checkbox,
+            self.score_checkbox,
         ]:
             controls.addWidget(widget)
         controls.addStretch(1)
@@ -231,10 +247,14 @@ class DemoWindow(QMainWindow):
         main_layout.addLayout(status_row)
 
         content_layout = QGridLayout()
+        content_layout.setSpacing(4)
         self.full_panel = VideoPanel(UI_TEXT["full_panel_title"])
         self.base_panel = VideoPanel(UI_TEXT["baseline_panel_title"])
         self.full_info = InfoPanel(UI_TEXT["full_info_title"])
         self.base_info = InfoPanel(UI_TEXT["baseline_info_title"])
+        self.score_trend = ScoreTrendWidget(
+            max_points=int(self.client_cfg.get("score_trend_window", 300))
+        )
         self.curve_widget = GateCurveWidget()
         self.timeline = PlaybackTimeline()
 
@@ -242,7 +262,11 @@ class DemoWindow(QMainWindow):
         content_layout.addWidget(self.base_panel, 0, 1)
         content_layout.addWidget(self.full_info, 1, 0)
         content_layout.addWidget(self.base_info, 1, 1)
-        content_layout.addWidget(self.curve_widget, 2, 0, 1, 2)
+        content_layout.addWidget(self.score_trend, 2, 0, 1, 2)
+        content_layout.addWidget(self.curve_widget, 3, 0, 1, 2)
+        content_layout.setColumnStretch(0, 1)
+        content_layout.setColumnStretch(1, 1)
+        self.content_layout = content_layout
         main_layout.addLayout(content_layout)
         main_layout.addWidget(self.timeline)
 
@@ -256,6 +280,7 @@ class DemoWindow(QMainWindow):
         self.reset_button.clicked.connect(self.reset_demo)
         self.compare_checkbox.toggled.connect(self._sync_compare_visibility)
         self.curve_checkbox.toggled.connect(self._sync_curve_visibility)
+        self.score_checkbox.toggled.connect(self._sync_score_trend_visibility)
         self.timeline.scrub_started.connect(self._handle_timeline_scrub_started)
         self.timeline.preview_requested.connect(self._handle_timeline_preview)
         self.timeline.seek_committed.connect(self._handle_timeline_seek)
@@ -264,6 +289,7 @@ class DemoWindow(QMainWindow):
         self.gt_compare_enabled = self.init_mode == INIT_MODE_DATASET
         self._sync_compare_visibility(self.compare_checkbox.isChecked())
         self._sync_curve_visibility(self.curve_checkbox.isChecked())
+        self._sync_score_trend_visibility(self.score_checkbox.isChecked())
         self._sync_play_pause_button()
         self.status.showMessage(f"Loaded {len(sequence_names)} valid sequences")
         self._update_header_status("空闲")
@@ -386,6 +412,7 @@ class DemoWindow(QMainWindow):
         self.next_display_frame = 1
         self.buffer_ready = False
         self.curve_widget.clear()
+        self.score_trend.clear()
         self.timeline.clear()
         self.full_panel.image_label.setText(UI_TEXT["no_frame"])
         self.base_panel.image_label.setText(UI_TEXT["no_frame"])
@@ -480,6 +507,7 @@ class DemoWindow(QMainWindow):
         self.frame_idx = 0
         self.latest_outputs = {}
         self.curve_widget.clear()
+        self.score_trend.clear()
         self.server_connected = True
         self.baseline_failed = bool(payload.get("baseline_failed", False))
         self.baseline_error = payload.get("baseline_error", "")
@@ -769,6 +797,21 @@ class DemoWindow(QMainWindow):
             mode_status.setText(f"Mode: {compare_state['mode_label']}")
         self.timeline.setValue(frame_idx)
 
+        if self.score_checkbox.isChecked():
+            self.score_trend.set_compare_mode(
+                self.compare_requested and not self.baseline_failed
+            )
+            full_info = entry.full_info or {}
+            base_info_data = entry.baseline_info or {}
+            self.score_trend.push(
+                frame_idx,
+                full_info.get("score"),
+                full_info.get("iou"),
+                base_info_data.get("score") if base_info_data else None,
+                base_info_data.get("iou") if base_info_data else None,
+                entry.delta_iou,
+            )
+
     def render_current_frame(self):
         if self.sequence is None:
             return
@@ -803,6 +846,20 @@ class DemoWindow(QMainWindow):
         self.curve_widget.set_enabled_state(self.curve_checkbox.isChecked())
         if self.curve_checkbox.isChecked() and full_output.get("gate_weights") is not None:
             self.curve_widget.push(full_output.get("gate_weights"))
+
+        if self.score_checkbox.isChecked():
+            self.score_trend.set_compare_mode(
+                self.compare_requested and not self.baseline_failed
+            )
+            baseline_out = self.latest_outputs.get("baseline")
+            self.score_trend.push(
+                self.frame_idx,
+                full_output.get("best_score"),
+                compare_snapshot.get("iou_full"),
+                baseline_out.get("best_score") if baseline_out else None,
+                compare_snapshot.get("iou_baseline"),
+                compare_snapshot.get("delta_iou"),
+            )
 
         compare_state = build_compare_runtime_state(self.compare_requested, self.baseline_failed)
         frame_base = None
@@ -846,15 +903,26 @@ class DemoWindow(QMainWindow):
     def _sync_compare_visibility(self, enabled: bool):
         self.base_panel.setVisible(enabled)
         self.base_info.setVisible(enabled)
+        if hasattr(self, "content_layout"):
+            if enabled:
+                self.content_layout.setColumnStretch(0, 1)
+                self.content_layout.setColumnStretch(1, 1)
+            else:
+                self.content_layout.setColumnStretch(0, 1)
+                self.content_layout.setColumnStretch(1, 0)
 
     def _sync_curve_visibility(self, enabled: bool):
         self.curve_widget.setVisible(enabled)
+
+    def _sync_score_trend_visibility(self, enabled: bool):
+        self.score_trend.setVisible(enabled)
 
     def _set_start_controls_enabled(self, enabled: bool):
         self.start_button.setEnabled(enabled)
         self.sequence_combo.setEnabled(enabled)
         self.init_mode_combo.setEnabled(enabled)
         self.compare_checkbox.setEnabled(enabled)
+        self.score_checkbox.setEnabled(enabled)
         self.connect_button.setEnabled(enabled)
         self.retry_button.setEnabled(enabled)
 
@@ -890,7 +958,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     config = load_client_config(args.config)
     window = DemoWindow(config)
-    window.resize(1560, 1020)
+    window.resize(1600, 1080)
     window.show()
     sys.exit(app.exec_())
 

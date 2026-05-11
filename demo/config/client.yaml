@@ -6,6 +6,9 @@ client:
   show_score: true
   show_gate_weights: true
   show_gate_curve: true
+  show_score_trend: true
+  score_trend_window: 300
+  font_scale: "large"
   playback_interval_ms: 40
   health_check_interval_ms: 3000
   display_fps: 6
