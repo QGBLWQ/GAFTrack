@@ -586,8 +586,6 @@ class DemoWindow(QMainWindow):
             self._update_header_status("Running")
 
     def _maybe_request_more_batches(self):
-        if self.playback_state == "timeline_preview":
-            return
         full_available = len([idx for idx in self.result_buffer_full if idx >= self.next_display_frame])
         if full_available < self.buffer_low_watermark and "full_gafm" in self.sessions and "full_gafm" not in self.fetch_workers:
             self.logger.log("buffer_refill_needed", model_key="full_gafm", available_frames=full_available)
