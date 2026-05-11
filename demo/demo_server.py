@@ -28,18 +28,29 @@ class DemoService:
         self.registry.validate_paths()
         self.resolver = SequenceResolver(config["server"]["dataset_root"])
         self.sessions = SessionManager()
+        self._preloaded_runners: Dict[str, Any] = {}
+        self._preload_models()
+
+    def _preload_models(self) -> None:
+        for model_key in self.config["models"]:
+            params = self.registry.build_params(model_key)
+            runner = TrackerRunner(params)
+            self._preloaded_runners[model_key] = runner
 
     def handle_health(self) -> Dict[str, Any]:
         return {
             "ok": True,
             "config_path": self.config["config_path"],
             "models": list(self.config["models"].keys()),
+            "preloaded": list(self._preloaded_runners.keys()),
         }
 
     def create_session(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         model_key = payload["model_key"]
-        params = self.registry.build_params(model_key)
-        runner = TrackerRunner(params)
+        runner = self._preloaded_runners.pop(model_key, None)
+        if runner is None:
+            params = self.registry.build_params(model_key)
+            runner = TrackerRunner(params)
         state = self.sessions.create(model_key=model_key, runner=runner)
         return {"ok": True, "session_id": state.session_id}
 

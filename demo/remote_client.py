@@ -50,7 +50,7 @@ class RemoteClient:
     def _get(self, path: str) -> Dict[str, Any]:
         req = request.Request(self.api_base_url + path, method="GET")
         try:
-            with request.urlopen(req, timeout=5) as response:
+            with request.urlopen(req, timeout=30) as response:
                 return json.loads(response.read().decode("utf-8"))
         except error.URLError as exc:
             raise RuntimeError(
@@ -66,7 +66,7 @@ class RemoteClient:
             method="POST",
         )
         try:
-            with request.urlopen(req, timeout=10) as response:
+            with request.urlopen(req, timeout=120) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except error.URLError as exc:
             raise RuntimeError(

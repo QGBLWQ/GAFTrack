@@ -453,7 +453,7 @@ class ScoreTrendWidget(QFrame):
         painter.drawText(legend_x, 14, "— Full Score")
         if self.compare_mode:
             painter.setPen(base_color)
-            painter.drawText(legend_x + 100, 14, "— Base Score")
+            painter.drawText(legend_x + 100, 14, "- - Base Score")
 
         self._draw_line_series(
             painter, list(self.full_scores), 50, score_h, 24, full_color,
@@ -462,14 +462,14 @@ class ScoreTrendWidget(QFrame):
         if self.compare_mode:
             self._draw_line_series(
                 painter, list(self.baseline_scores), 50, score_h, 24, base_color,
-                y_min=0.0, y_max=1.0,
+                y_min=0.0, y_max=1.0, dashed=True,
             )
 
         painter.setPen(iou_full_color)
         painter.drawText(legend_x, mid_y + 14, "— Full IoU")
         if self.compare_mode:
             painter.setPen(iou_base_color)
-            painter.drawText(legend_x + 100, mid_y + 14, "— Base IoU")
+            painter.drawText(legend_x + 100, mid_y + 14, "- - Base IoU")
 
         iou_ys = []
         iou_vals = list(self.full_ious)
@@ -497,7 +497,7 @@ class ScoreTrendWidget(QFrame):
 
             for i in range(1, len(base_ys)):
                 if base_ys[i - 1][2] is not None and base_ys[i][2] is not None:
-                    pen = QPen(iou_base_color, 3)
+                    pen = QPen(iou_base_color, 3, Qt.DashLine)
                     painter.setPen(pen)
                     painter.drawLine(base_ys[i - 1][0], base_ys[i - 1][1],
                                      base_ys[i][0], base_ys[i][1])
@@ -551,7 +551,7 @@ class ScoreTrendWidget(QFrame):
         painter.drawText(14, 24 + score_h, "0.0")
 
     def _draw_line_series(self, painter, values, x_start, height, y_start, color,
-                          y_min=0.0, y_max=1.0):
+                          y_min=0.0, y_max=1.0, dashed=False):
         w = max(1, self.width() - x_start - 10)
         points = []
         for idx, value in enumerate(values):
@@ -561,7 +561,8 @@ class ScoreTrendWidget(QFrame):
             clamped = max(y_min, min(y_max, value))
             y = y_start + int((1.0 - clamped) * height)
             points.append((x, y))
-        pen = QPen(color, 3)
+        style = Qt.DashLine if dashed else Qt.SolidLine
+        pen = QPen(color, 3, style)
         painter.setPen(pen)
         for i in range(1, len(points)):
             painter.drawLine(points[i - 1][0], points[i - 1][1],
