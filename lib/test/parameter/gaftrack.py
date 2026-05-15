@@ -1,4 +1,5 @@
 from lib.test.utils import TrackerParams
+import copy
 import os
 import yaml
 from lib.test.evaluation.environment import env_settings
@@ -22,7 +23,7 @@ def parameters(yaml_name: str):
         for k, v in _raw['MODEL']['GAFM'].items():
             setattr(cfg.MODEL.GAFM, k, v)
 
-    params.cfg = cfg
+    params.cfg = copy.deepcopy(cfg)
     #print("test config: ", cfg)
 
     # template and search region
