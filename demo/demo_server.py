@@ -37,7 +37,9 @@ class DemoService:
 
     def _load_one_runner(self, model_key: str) -> TrackerRunner:
         params = self.registry.build_params(model_key)
-        return TrackerRunner(params)
+        runner = TrackerRunner(params)
+        print(f"[pool] runner created: {model_key} (USE_GATE={params.cfg.MODEL.GAFM.USE_GATE})")
+        return runner
 
     def _preload_models(self) -> None:
         for model_key in self.config["models"]:
@@ -59,6 +61,8 @@ class DemoService:
                 with self._pool_lock:
                     self._pool.setdefault(model_key, []).append(runner)
                     self._loading[model_key] = max(0, self._loading.get(model_key, 0) - 1)
+                    new_ready = len(self._pool[model_key])
+                print(f"[pool] replenish done: {model_key} (ready={new_ready})")
             except Exception as exc:
                 with self._pool_lock:
                     self._loading[model_key] = max(0, self._loading.get(model_key, 0) - 1)
@@ -87,10 +91,17 @@ class DemoService:
             pool = self._pool.setdefault(model_key, [])
             if pool:
                 runner = pool.pop()
+                from_pool = True
             else:
                 runner = None
+                from_pool = False
         if runner is None:
             runner = self._load_one_runner(model_key)
+            from_pool = False
+        with self._pool_lock:
+            pool = self._pool.setdefault(model_key, [])
+            remaining = len(pool)
+        print(f"[pool] session create: {model_key} (from_pool={from_pool}, remaining={remaining})")
         state = self.sessions.create(model_key=model_key, runner=runner)
         return {"ok": True, "session_id": state.session_id}
 
@@ -101,6 +112,9 @@ class DemoService:
         except KeyError:
             return {"ok": True}
         self.sessions.remove(session_id)
+        with self._pool_lock:
+            ready = len(self._pool.get(model_key, []))
+        print(f"[pool] session closed: {model_key} (ready={ready}, will replenish)")
         self._replenish_async(model_key)
         return {"ok": True}
 
@@ -126,6 +140,9 @@ class DemoService:
                 raise RuntimeError(f"Expected next frame {state.current_frame + 1}, got {frame_idx}")
             result = state.runner.track(frame_idx)
             state.current_frame = frame_idx
+            gw = result.get("gate_weights")
+            if gw is not None and frame_idx <= 3:
+                print(f"[track] {state.model_key} frame={frame_idx} gate={gw}")
         return result
 
     def track_batch_session(self, payload: Dict[str, Any]) -> Dict[str, Any]:
