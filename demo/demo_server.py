@@ -45,7 +45,8 @@ class DemoService:
         for model_key in self.config["models"]:
             self._pool[model_key] = []
             self._loading[model_key] = 0
-            self._replenish_async(model_key)
+            for _ in range(self._pool_size):
+                self._replenish_async(model_key)
 
     def _replenish_async(self, model_key: str) -> None:
         with self._pool_lock:
