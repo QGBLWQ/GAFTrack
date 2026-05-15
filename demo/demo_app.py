@@ -62,7 +62,7 @@ UI_TEXT = {
     "compare_checkbox": "对比模式",
     "gate_checkbox": "显示门控",
     "curve_checkbox": "显示曲线",
-    "score_checkbox": "Score Trend",
+    "score_checkbox": "分数趋势",
     "sequence_label": "序列",
     "sequence_status": "序列：",
     "frame_status": "帧号：",
@@ -213,9 +213,9 @@ class DemoWindow(QMainWindow):
         self.init_mode_combo = QComboBox()
         self.init_mode_combo.addItem("Dataset init.txt", INIT_MODE_DATASET)
         self.init_mode_combo.addItem("Manual ROI", INIT_MODE_MANUAL)
-        self.connect_button = QPushButton("Connect Server")
-        self.retry_button = QPushButton("Retry Health Check")
-        self.start_button = QPushButton("Start")
+        self.connect_button = QPushButton("连接服务器")
+        self.retry_button = QPushButton("重新检测")
+        self.start_button = QPushButton("开始")
         self.pause_button = QPushButton(UI_TEXT["play_button"])
         self.reset_button = QPushButton(UI_TEXT["reset_button"])
         self.compare_checkbox = QCheckBox(UI_TEXT["compare_checkbox"])
@@ -228,7 +228,7 @@ class DemoWindow(QMainWindow):
         self.score_checkbox.setChecked(bool(self.client_cfg.get("show_score_trend", True)))
         for widget in [
             QLabel(UI_TEXT["sequence_label"]), self.sequence_combo,
-            QLabel("Init Mode"), self.init_mode_combo,
+            QLabel("初始化模式"), self.init_mode_combo,
             self.connect_button, self.retry_button,
             self.start_button, self.pause_button, self.reset_button,
             self.compare_checkbox, self.gate_checkbox, self.curve_checkbox,
@@ -241,7 +241,7 @@ class DemoWindow(QMainWindow):
         status_row = QHBoxLayout()
         self.sequence_status = QLabel(UI_TEXT["sequence_status"])
         self.frame_status = QLabel(UI_TEXT["frame_status"])
-        self.mode_status = QLabel("Mode: Compare")
+        self.mode_status = QLabel("模式：对比")
         self.server_status = QLabel(UI_TEXT["server_status_unknown"])
         self.hint_label = QLabel(UI_TEXT["hint_connect_ssh"])
         for label in [self.sequence_status, self.frame_status, self.mode_status, self.server_status, self.hint_label]:
@@ -811,7 +811,7 @@ class DemoWindow(QMainWindow):
         mode_status = self.__dict__.get("mode_status")
         if mode_status is not None:
             compare_state = build_compare_runtime_state(self.compare_requested, self.baseline_failed)
-            mode_status.setText(f"Mode: {compare_state['mode_label']}")
+            mode_status.setText(f"模式：{compare_state['mode_label']}")
         self.timeline.setValue(frame_idx)
 
         if self.score_checkbox.isChecked():
@@ -914,7 +914,7 @@ class DemoWindow(QMainWindow):
 
         self.sequence_status.setText(f"序列：{self.sequence.seq_name}")
         self.frame_status.setText(f"帧号：{self.frame_idx}/{self.sequence.frame_count - 1}")
-        self.mode_status.setText(f"Mode: {compare_state['mode_label']}")
+        self.mode_status.setText(f"模式：{compare_state['mode_label']}")
         self.server_status.setText(f"Server: {'Connected' if self.server_connected else 'Disconnected'}")
 
     def _sync_compare_visibility(self, enabled: bool):
