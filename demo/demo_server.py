@@ -4,9 +4,10 @@ import argparse
 import json
 import signal
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 from urllib.parse import urlparse
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -28,29 +29,58 @@ class DemoService:
         self.registry.validate_paths()
         self.resolver = SequenceResolver(config["server"]["dataset_root"])
         self.sessions = SessionManager()
-        self._preloaded_runners: Dict[str, Any] = {}
+        self._pool_size = int(self.config["server"].get("model_pool_size", 3))
+        self._pool: Dict[str, List[TrackerRunner]] = {}
+        self._pool_lock = threading.Lock()
         self._preload_models()
+
+    def _load_one_runner(self, model_key: str) -> TrackerRunner:
+        params = self.registry.build_params(model_key)
+        return TrackerRunner(params)
 
     def _preload_models(self) -> None:
         for model_key in self.config["models"]:
-            params = self.registry.build_params(model_key)
-            runner = TrackerRunner(params)
-            self._preloaded_runners[model_key] = runner
+            self._pool[model_key] = []
+            for _ in range(self._pool_size):
+                self._pool[model_key].append(self._load_one_runner(model_key))
+
+    def _replenish_async(self, model_key: str) -> None:
+        def _load_and_append():
+            try:
+                runner = self._load_one_runner(model_key)
+                with self._pool_lock:
+                    self._pool.setdefault(model_key, []).append(runner)
+            except Exception as exc:
+                print(f"[pool] failed to replenish {model_key}: {exc}")
+
+        thread = threading.Thread(target=_load_and_append, daemon=True)
+        thread.start()
 
     def handle_health(self) -> Dict[str, Any]:
+        with self._pool_lock:
+            pool_sizes = {k: len(v) for k, v in self._pool.items()}
         return {
             "ok": True,
             "config_path": self.config["config_path"],
             "models": list(self.config["models"].keys()),
-            "preloaded": list(self._preloaded_runners.keys()),
+            "pool": pool_sizes,
         }
 
     def create_session(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         model_key = payload["model_key"]
-        runner = self._preloaded_runners.pop(model_key, None)
+        with self._pool_lock:
+            pool = self._pool.setdefault(model_key, [])
+            if pool:
+                runner = pool.pop()
+            else:
+                runner = None
         if runner is None:
-            params = self.registry.build_params(model_key)
-            runner = TrackerRunner(params)
+            runner = self._load_one_runner(model_key)
+        with self._pool_lock:
+            pool = self._pool.setdefault(model_key, [])
+            need_replenish = len(pool) < self._pool_size
+        if need_replenish:
+            self._replenish_async(model_key)
         state = self.sessions.create(model_key=model_key, runner=runner)
         return {"ok": True, "session_id": state.session_id}
 

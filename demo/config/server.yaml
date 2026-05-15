@@ -4,6 +4,7 @@ server:
   project_root: "/root/autodl-tmp/mplt_baseline/MPLT"
   dataset_root: "/root/autodl-tmp/mplt/data/lasher/testingset"
   checkpoint_root: "/root/autodl-tmp/mplt_baseline/MPLT/output/checkpoints"
+  model_pool_size: 3
 
 models:
   full_gafm:
