@@ -31,6 +31,7 @@ class DemoService:
         self.sessions = SessionManager()
         self._pool_size = int(self.config["server"].get("model_pool_size", 3))
         self._pool: Dict[str, List[TrackerRunner]] = {}
+        self._loading: Dict[str, int] = {}
         self._pool_lock = threading.Lock()
         self._preload_models()
 
@@ -41,8 +42,10 @@ class DemoService:
     def _preload_models(self) -> None:
         for model_key in self.config["models"]:
             self._pool[model_key] = []
+            self._loading[model_key] = self._pool_size
             for _ in range(self._pool_size):
                 self._pool[model_key].append(self._load_one_runner(model_key))
+            self._loading[model_key] = 0
 
     def _replenish_async(self, model_key: str) -> None:
         def _load_and_append():
@@ -50,20 +53,29 @@ class DemoService:
                 runner = self._load_one_runner(model_key)
                 with self._pool_lock:
                     self._pool.setdefault(model_key, []).append(runner)
+                    self._loading[model_key] = max(0, self._loading.get(model_key, 0) - 1)
             except Exception as exc:
+                with self._pool_lock:
+                    self._loading[model_key] = max(0, self._loading.get(model_key, 0) - 1)
                 print(f"[pool] failed to replenish {model_key}: {exc}")
 
+        with self._pool_lock:
+            self._loading[model_key] = self._loading.get(model_key, 0) + 1
         thread = threading.Thread(target=_load_and_append, daemon=True)
         thread.start()
 
     def handle_health(self) -> Dict[str, Any]:
         with self._pool_lock:
-            pool_sizes = {k: len(v) for k, v in self._pool.items()}
+            pool_info = {}
+            for k in self.config["models"]:
+                ready = len(self._pool.get(k, []))
+                loading = self._loading.get(k, 0)
+                pool_info[k] = {"ready": ready, "loading": loading, "total": self._pool_size}
         return {
             "ok": True,
             "config_path": self.config["config_path"],
             "models": list(self.config["models"].keys()),
-            "pool": pool_sizes,
+            "pool": pool_info,
         }
 
     def create_session(self, payload: Dict[str, Any]) -> Dict[str, Any]:

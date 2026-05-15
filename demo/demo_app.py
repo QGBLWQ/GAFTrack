@@ -965,9 +965,18 @@ class DemoWindow(QMainWindow):
 
     def check_server_health(self, show_popup: bool = True):
         try:
-            self.remote.health()
+            info = self.remote.health()
             self.server_connected = True
-            self.server_status.setText(UI_TEXT["server_status_connected"])
+            pool = info.get("pool", {})
+            if pool:
+                parts = []
+                for model, p in pool.items():
+                    name = model.split("_")[0].capitalize()
+                    parts.append(f"{name}: {p['ready']} ready + {p['loading']} loading")
+                pool_text = " | ".join(parts)
+                self.server_status.setText(f"Server: Connected  [{pool_text}]")
+            else:
+                self.server_status.setText(UI_TEXT["server_status_connected"])
             self.hint_label.setText(UI_TEXT["hint_connected"])
             if show_popup:
                 self.status.showMessage(UI_TEXT["server_connected_message"])
