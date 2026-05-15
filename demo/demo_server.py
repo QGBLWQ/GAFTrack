@@ -29,7 +29,7 @@ class DemoService:
         self.registry.validate_paths()
         self.resolver = SequenceResolver(config["server"]["dataset_root"])
         self.sessions = SessionManager()
-        self._pool_size = int(self.config["server"].get("model_pool_size", 3))
+        self._pool_size = int(self.config["server"].get("model_pool_size", 2))
         self._pool: Dict[str, List[TrackerRunner]] = {}
         self._loading: Dict[str, int] = {}
         self._pool_lock = threading.Lock()
@@ -42,12 +42,17 @@ class DemoService:
     def _preload_models(self) -> None:
         for model_key in self.config["models"]:
             self._pool[model_key] = []
-            self._loading[model_key] = self._pool_size
-            for _ in range(self._pool_size):
-                self._pool[model_key].append(self._load_one_runner(model_key))
             self._loading[model_key] = 0
+            self._replenish_async(model_key)
 
     def _replenish_async(self, model_key: str) -> None:
+        with self._pool_lock:
+            loading = self._loading.get(model_key, 0)
+            ready = len(self._pool.get(model_key, []))
+            if ready + loading >= self._pool_size:
+                return
+            self._loading[model_key] = loading + 1
+
         def _load_and_append():
             try:
                 runner = self._load_one_runner(model_key)
@@ -59,8 +64,6 @@ class DemoService:
                     self._loading[model_key] = max(0, self._loading.get(model_key, 0) - 1)
                 print(f"[pool] failed to replenish {model_key}: {exc}")
 
-        with self._pool_lock:
-            self._loading[model_key] = self._loading.get(model_key, 0) + 1
         thread = threading.Thread(target=_load_and_append, daemon=True)
         thread.start()
 
@@ -88,13 +91,18 @@ class DemoService:
                 runner = None
         if runner is None:
             runner = self._load_one_runner(model_key)
-        with self._pool_lock:
-            pool = self._pool.setdefault(model_key, [])
-            need_replenish = len(pool) < self._pool_size
-        if need_replenish:
-            self._replenish_async(model_key)
         state = self.sessions.create(model_key=model_key, runner=runner)
         return {"ok": True, "session_id": state.session_id}
+
+    def close_session(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        session_id = payload["session_id"]
+        try:
+            model_key = self.sessions.get(session_id).model_key
+        except KeyError:
+            return {"ok": True}
+        self.sessions.remove(session_id)
+        self._replenish_async(model_key)
+        return {"ok": True}
 
     def init_session(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         state = self.sessions.get(payload["session_id"])
@@ -128,9 +136,6 @@ class DemoService:
             results = collect_batch_results(state, start_frame=start_frame, batch_size=batch_size)
         return {"ok": True, "results": results}
 
-    def close_session(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        self.sessions.remove(payload["session_id"])
-        return {"ok": True}
 
 
 class DemoRequestHandler(BaseHTTPRequestHandler):
