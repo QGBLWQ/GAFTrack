@@ -69,7 +69,7 @@ class VideoPanel(QFrame):
         self.title.setFont(title_font)
         self.title.setAlignment(Qt.AlignCenter)
         self.title.setStyleSheet("color: white; padding: 6px;")
-        self.image_label = QLabel("No frame")
+        self.image_label = QLabel("暂无画面")
         self.image_label.setAlignment(Qt.AlignCenter)
         self.image_label.setMinimumSize(1, 1)
         self.image_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -83,7 +83,7 @@ class VideoPanel(QFrame):
         self._source_pixmap = to_qpixmap(frame)
         self._refresh_scaled_pixmap()
 
-    def clear_frame(self, text: str = "No frame") -> None:
+    def clear_frame(self, text: str = "暂无画面") -> None:
         self._source_pixmap = None
         self.image_label.clear()
         self.image_label.setText(text)
@@ -243,7 +243,7 @@ class GateBarWidget(QWidget):
         painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
         if self.rgb_value is None or self.tir_value is None:
             painter.setPen(QColor("#888888"))
-            painter.drawText(self.rect(), Qt.AlignCenter, "No gate data")
+            painter.drawText(self.rect(), Qt.AlignCenter, "无门控数据")
             return
 
         margin = 12
@@ -280,11 +280,11 @@ class InfoPanel(QFrame):
         self.title.setStyleSheet("color: #ffffff; padding: 4px;")
         data_font = QFont()
         data_font.setPointSize(12)
-        self.sequence_label = QLabel("Sequence: -")
-        self.frame_label = QLabel("Frame: -")
-        self.score_label = QLabel("Score: -")
-        self.status_label = QLabel("Status: Idle")
-        self.iou_label = QLabel("IoU: -")
+        self.sequence_label = QLabel("序列：-")
+        self.frame_label = QLabel("帧号：-")
+        self.score_label = QLabel("置信分数：-")
+        self.status_label = QLabel("状态：空闲")
+        self.iou_label = QLabel("IoU：-")
         for lbl in [self.sequence_label, self.frame_label, self.score_label,
                     self.status_label, self.iou_label]:
             lbl.setFont(data_font)
@@ -309,11 +309,11 @@ class InfoPanel(QFrame):
         gate_enabled: bool,
         iou: Optional[float] = None,
     ) -> None:
-        self.sequence_label.setText(f"Sequence: {sequence_name or '-'}")
-        self.frame_label.setText(f"Frame: {frame_text}")
-        self.score_label.setText("Score: -" if score is None else f"Score: {score:.3f}")
-        self.status_label.setText(f"Status: {status}")
-        self.iou_label.setText("IoU: -" if iou is None else f"IoU: {iou:.3f}")
+        self.sequence_label.setText(f"序列：{sequence_name or '-'}")
+        self.frame_label.setText(f"帧号：{frame_text}")
+        self.score_label.setText("置信分数：-" if score is None else f"置信分数：{score:.3f}")
+        self.status_label.setText(f"状态：{status}")
+        self.iou_label.setText("IoU：-" if iou is None else f"IoU：{iou:.3f}")
         self.gate_bar.setVisible(gate_enabled)
         self.gate_bar.set_values(gate_weights if gate_enabled else None)
 
@@ -349,21 +349,21 @@ class GateCurveWidget(QFrame):
         painter.setPen(QPen(QColor("#505050"), 1))
         painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
         painter.setPen(QColor("#cccccc"))
-        painter.drawText(12, 18, "Gate Weights")
+        painter.drawText(12, 18, "门控权重变化曲线")
         if not self.enabled:
             painter.setPen(QColor("#888888"))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Curve Hidden")
+            painter.drawText(self.rect(), Qt.AlignCenter, "曲线已隐藏")
             return
         if len(self.rgb_values) < 2:
             painter.setPen(QColor("#888888"))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Waiting for gate data...")
+            painter.drawText(self.rect(), Qt.AlignCenter, "等待门控数据...")
             return
         self._draw_series(painter, list(self.rgb_values), QColor(0, 180, 255))
         self._draw_series(painter, list(self.tir_values), QColor(255, 70, 70))
         painter.setPen(QColor(0, 180, 255))
-        painter.drawText(16, self.height() - 10, "RGB (Visible)")
+        painter.drawText(16, self.height() - 10, "RGB (可见光)")
         painter.setPen(QColor(255, 70, 70))
-        painter.drawText(140, self.height() - 10, "TIR (Thermal)")
+        painter.drawText(140, self.height() - 10, "TIR (热红外)")
 
     def _draw_series(self, painter: QPainter, values: List[float], color):
         pen = QPen(color, 3)
@@ -425,15 +425,15 @@ class ScoreTrendWidget(QFrame):
 
         if not self.enabled:
             painter.setPen(QColor("#888888"))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Trend Hidden")
+            painter.drawText(self.rect(), Qt.AlignCenter, "趋势已隐藏")
             return
 
         painter.setPen(QColor("#cccccc"))
-        painter.drawText(12, 16, "Score & IoU Trend")
+        painter.drawText(12, 16, "分数与IoU趋势")
 
         if len(self.full_scores) < 2:
             painter.setPen(QColor("#888888"))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Waiting for data...")
+            painter.drawText(self.rect(), Qt.AlignCenter, "等待数据...")
             return
 
         mid_y = self.height() // 2
@@ -450,10 +450,10 @@ class ScoreTrendWidget(QFrame):
 
         legend_x = self.width() - 170
         painter.setPen(full_color)
-        painter.drawText(legend_x, 14, "— Full Score")
+        painter.drawText(legend_x, 14, "— 完整模型分数")
         if self.compare_mode:
             painter.setPen(base_color)
-            painter.drawText(legend_x + 100, 14, "- - Base Score")
+            painter.drawText(legend_x + 100, 14, "- - 基线模型分数")
 
         self._draw_line_series(
             painter, list(self.full_scores), 50, score_h, 24, full_color,
@@ -466,10 +466,10 @@ class ScoreTrendWidget(QFrame):
             )
 
         painter.setPen(iou_full_color)
-        painter.drawText(legend_x, mid_y + 14, "— Full IoU")
+        painter.drawText(legend_x, mid_y + 14, "— 完整模型IoU")
         if self.compare_mode:
             painter.setPen(iou_base_color)
-            painter.drawText(legend_x + 100, mid_y + 14, "- - Base IoU")
+            painter.drawText(legend_x + 100, mid_y + 14, "- - 基线模型IoU")
 
         iou_ys = []
         iou_vals = list(self.full_ious)

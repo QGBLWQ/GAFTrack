@@ -814,10 +814,10 @@ def test_info_panel_update_info_formats_iou_and_placeholder():
     panel = InfoPanel("Demo")
     try:
         panel.update_info("demo-seq", "0/9", 0.95, "Running", [0.7, 0.3], True, 0.74231)
-        assert panel.iou_label.text() == "IoU: 0.742"
+        assert panel.iou_label.text() == "IoU：0.742"
 
         panel.update_info("demo-seq", "1/9", None, "Paused", None, False, None)
-        assert panel.iou_label.text() == "IoU: -"
+        assert panel.iou_label.text() == "IoU：-"
     finally:
         panel.close()
         panel.deleteLater()

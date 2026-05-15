@@ -804,10 +804,10 @@ class DemoWindow(QMainWindow):
 
         sequence_status = self.__dict__.get("sequence_status")
         if sequence_status is not None:
-            sequence_status.setText(f"Sequence: {full_info.get('sequence_name', '-')}")
+            sequence_status.setText(f"序列：{full_info.get('sequence_name', '-')}")
         frame_status = self.__dict__.get("frame_status")
         if frame_status is not None:
-            frame_status.setText(f"Frame: {full_info.get('frame_text', '-')}")
+            frame_status.setText(f"帧号：{full_info.get('frame_text', '-')}")
         mode_status = self.__dict__.get("mode_status")
         if mode_status is not None:
             compare_state = build_compare_runtime_state(self.compare_requested, self.baseline_failed)
@@ -912,8 +912,8 @@ class DemoWindow(QMainWindow):
             compare_snapshot,
         )
 
-        self.sequence_status.setText(f"Sequence: {self.sequence.seq_name}")
-        self.frame_status.setText(f"Frame: {self.frame_idx}/{self.sequence.frame_count - 1}")
+        self.sequence_status.setText(f"序列：{self.sequence.seq_name}")
+        self.frame_status.setText(f"帧号：{self.frame_idx}/{self.sequence.frame_count - 1}")
         self.mode_status.setText(f"Mode: {compare_state['mode_label']}")
         self.server_status.setText(f"Server: {'Connected' if self.server_connected else 'Disconnected'}")
 
