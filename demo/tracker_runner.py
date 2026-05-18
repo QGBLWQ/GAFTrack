@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Dict, Any, List
 
@@ -16,9 +17,11 @@ class TrackerRunner:
         self.tracker = tracker_class(params, dataset_name)
         self.params = params
         self.sequence = None
+        self._frames: List[np.ndarray] | None = None
 
     def initialize(self, sequence, init_bbox: List[float]) -> Dict[str, Any]:
         self.sequence = sequence
+        self._preload_frames()
         frame = self._build_frame(0, 0)
         info = {"init_bbox": init_bbox, "seq_name": sequence.seq_name}
         out = self.tracker.initialize(frame, info) or {}
@@ -44,7 +47,31 @@ class TrackerRunner:
             "gate_weights": out.get("gate_weights"),
         }
 
+    def _preload_frames(self):
+        """Preload and pre-concatenate visible+infrared frames into contiguous arrays."""
+        seq = self.sequence
+        n = seq.frame_count
+        t0 = time.perf_counter()
+
+        frames = []
+        for v_path, i_path in zip(seq.visible_frames, seq.infrared_frames):
+            v_img = cv2.imread(str(v_path), cv2.IMREAD_COLOR)
+            i_img = cv2.imread(str(i_path), cv2.IMREAD_COLOR)
+            if v_img is None or i_img is None:
+                raise FileNotFoundError(f"Failed to read: {v_path} or {i_path}")
+            v_rgb = cv2.cvtColor(v_img, cv2.COLOR_BGR2RGB)
+            i_rgb = cv2.cvtColor(i_img, cv2.COLOR_BGR2RGB)
+            combined = np.concatenate([v_rgb, i_rgb], axis=2)
+            frames.append(np.ascontiguousarray(combined))
+
+        self._frames = frames
+        elapsed = (time.perf_counter() - t0) * 1000
+        mem_mb = sum(arr.nbytes for arr in frames) / 1024 / 1024
+        print(f"[preload] {seq.seq_name}: {n} frames, {mem_mb:.0f}MB in {elapsed:.0f}ms")
+
     def _build_frame(self, prev_idx: int, curr_idx: int):
+        if self._frames is not None:
+            return [self._frames[prev_idx], self._frames[curr_idx]]
         prev_v = self._read_rgb(self.sequence.visible_frames[prev_idx])
         prev_i = self._read_rgb(self.sequence.infrared_frames[prev_idx])
         curr_v = self._read_rgb(self.sequence.visible_frames[curr_idx])
