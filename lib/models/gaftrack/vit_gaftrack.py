@@ -180,9 +180,11 @@ class VisionTransformerGAF(BaseBackbone):
         lens_z = self.pos_embed_z.shape[1]
         lens_x = self.pos_embed_x.shape[1]
 
+        # Batch RGB+TIR along the batch dim for parallel GPU throughput
+        x_cat = torch.cat([x_v, x_i], dim=0)
         for blk in self.blocks:
-            x_v = blk(x_v)
-            x_i = blk(x_i)
+            x_cat = blk(x_cat)
+        x_v, x_i = x_cat.chunk(2, dim=0)
 
         x_v = recover_tokens(x_v, lens_z, lens_x, mode=self.cat_mode)
         x_i = recover_tokens(x_i, lens_z, lens_x, mode=self.cat_mode)
