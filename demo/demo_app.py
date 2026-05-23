@@ -463,19 +463,8 @@ class DemoWindow(QMainWindow):
                 self.latest_outputs["baseline"] = self.result_buffer_baseline.pop(next_frame)
             elif prev_baseline is not None:
                 self.latest_outputs["baseline"] = prev_baseline
-                self.logger.log(
-                    "baseline_frame_miss",
-                    frame_idx=next_frame,
-                    buf_size=len(self.result_buffer_baseline),
-                    action="carry_forward",
-                )
             else:
-                self.logger.log(
-                    "baseline_frame_miss",
-                    frame_idx=next_frame,
-                    buf_size=len(self.result_buffer_baseline),
-                    action="no_prev",
-                )
+                self.latest_outputs["baseline"] = {"bbox": self.current_bbox}
         self.next_display_frame += 1
         try:
             self.render_current_frame()
