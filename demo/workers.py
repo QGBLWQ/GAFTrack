@@ -67,7 +67,7 @@ class StartupWorker(QThread):
 
 class BatchFetchWorker(QThread):
     batch_ready = pyqtSignal(str, int, list)
-    error_raised = pyqtSignal(str)
+    error_raised = pyqtSignal(str, str)
 
     def __init__(self, api_base_url: str, session_id: str, start_frame: int, batch_size: int, model_key: str, log_path: str, seq_name: str, tunnel_cfg: dict | None = None):
         super().__init__()
@@ -130,4 +130,4 @@ class BatchFetchWorker(QThread):
             batch_size=self.batch_size,
             error=str(last_error),
         )
-        self.error_raised.emit(str(last_error))
+        self.error_raised.emit(self.model_key, str(last_error))

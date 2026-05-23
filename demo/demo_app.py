@@ -451,13 +451,31 @@ class DemoWindow(QMainWindow):
             self.timer.stop()
             self.playback_state = "live_buffering"
             self._update_header_status(build_startup_status_text("refill"))
-            self.logger.log("buffer_underrun", frame_idx=next_frame)
+            self.logger.log("buffer_underrun", frame_idx=next_frame, buf="full")
             self._maybe_request_more_batches()
             return
         self.frame_idx = next_frame
+        # Preserve previous baseline output when baseline frame not yet ready
+        prev_baseline = self.latest_outputs.get("baseline") if hasattr(self, 'latest_outputs') else None
         self.latest_outputs = {"full_gafm": self.result_buffer_full.pop(next_frame)}
-        if self.compare_requested and not self.baseline_failed and next_frame in self.result_buffer_baseline:
-            self.latest_outputs["baseline"] = self.result_buffer_baseline.pop(next_frame)
+        if self.compare_requested and not self.baseline_failed:
+            if next_frame in self.result_buffer_baseline:
+                self.latest_outputs["baseline"] = self.result_buffer_baseline.pop(next_frame)
+            elif prev_baseline is not None:
+                self.latest_outputs["baseline"] = prev_baseline
+                self.logger.log(
+                    "baseline_frame_miss",
+                    frame_idx=next_frame,
+                    buf_size=len(self.result_buffer_baseline),
+                    action="carry_forward",
+                )
+            else:
+                self.logger.log(
+                    "baseline_frame_miss",
+                    frame_idx=next_frame,
+                    buf_size=len(self.result_buffer_baseline),
+                    action="no_prev",
+                )
         self.next_display_frame += 1
         try:
             self.render_current_frame()
@@ -500,7 +518,7 @@ class DemoWindow(QMainWindow):
             self.client_cfg.get("ssh_tunnel"),
         )
         worker.batch_ready.connect(self._handle_batch_ready)
-        worker.error_raised.connect(self._handle_batch_error)
+        worker.error_raised.connect(lambda mk, msg: self._handle_batch_error(f"[{mk}] {msg}"))
         worker.finished.connect(lambda mk=model_key: self._clear_batch_worker(mk))
         self.fetch_workers[model_key] = worker
         worker.start()
@@ -534,6 +552,15 @@ class DemoWindow(QMainWindow):
         self.render_current_frame()
         if self.baseline_failed:
             self.status.showMessage(f"{UI_TEXT['server_baseline_failed_prefix']}{self.baseline_error}")
+        self.logger.log(
+            "batch_prime",
+            full_start=self.next_fetch_frame_full,
+            baseline_start=self.next_fetch_frame_baseline,
+            buffer_target=self.initial_buffer_target,
+            compare_requested=self.compare_requested,
+            baseline_failed=self.baseline_failed,
+            has_baseline_session="baseline" in self.sessions,
+        )
         self._prime_initial_batches()
 
     def _prime_initial_batches(self):
@@ -560,13 +587,23 @@ class DemoWindow(QMainWindow):
                 self.next_fetch_frame_full = max(self.next_fetch_frame_full, next_frame)
             else:
                 self.next_fetch_frame_baseline = max(self.next_fetch_frame_baseline, next_frame)
+        self.logger.log(
+            "batch_received",
+            model=model_key,
+            start_frame=start_frame,
+            count=len(results),
+            buf_full=len(self.result_buffer_full),
+            buf_baseline=len(self.result_buffer_baseline),
+            next_display=self.next_display_frame,
+        )
         self._maybe_resume_after_buffering()
         self._maybe_start_playback()
         self._maybe_request_more_batches()
 
     def _handle_batch_error(self, message: str):
         self.timer.stop()
-        self.logger.log("ui_batch_error", frame_idx=self.frame_idx, error=message, sessions=self.sessions)
+        self.logger.log("ui_batch_error", frame_idx=self.frame_idx, error=message,
+                        buf_full=len(self.result_buffer_full), buf_baseline=len(self.result_buffer_baseline))
         self._update_header_status("错误")
         QMessageBox.critical(self, UI_TEXT["track_error_title"], message)
 
