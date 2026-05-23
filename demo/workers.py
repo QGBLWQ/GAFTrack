@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from demo.remote_client import RemoteClient
@@ -52,6 +54,9 @@ class StartupWorker(QThread):
                     result["baseline_failed"] = True
                     result["baseline_error"] = str(exc)
                     self.logger.log("baseline_init_failed", seq_name=self.seq_name, error=str(exc))
+
+            # Give background threads a head start before the first batch fetch
+            time.sleep(1.5)
 
             self.logger.log(
                 "startup_ready",
