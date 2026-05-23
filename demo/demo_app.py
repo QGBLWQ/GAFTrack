@@ -628,12 +628,15 @@ class DemoWindow(QMainWindow):
             return
         if self.next_display_frame not in self.result_buffer_full:
             return
-        if self.compare_requested and not self.baseline_failed and "baseline" in self.sessions:
-            if self.next_display_frame not in self.result_buffer_baseline:
-                return
         interval_ms = build_timer_interval_ms(self.display_fps)
         self.timer.start(interval_ms)
         self.playback_state = "live_playing"
+        self.logger.log(
+            "buffer_resumed",
+            frame=self.next_display_frame,
+            buf_full=len(self.result_buffer_full),
+            buf_baseline=len(self.result_buffer_baseline),
+        )
         self._update_header_status("Running")
 
     def _maybe_start_playback(self):
