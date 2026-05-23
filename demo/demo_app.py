@@ -31,6 +31,7 @@ from demo.remote_client import RemoteClient
 from demo.roi_selector import RoiSelectorDialog
 from demo.runtime_log import DemoRuntimeLogger
 from demo.sequence_loader import SequenceResolver
+from demo.server_launcher import ServerLauncher
 from demo.widgets import (
     GateCurveWidget,
     InfoPanel,
@@ -142,6 +143,7 @@ class DemoWindow(QMainWindow):
         self.client_cfg = client_cfg["client"]
         self.setWindowTitle(UI_TEXT["window_title"])
         self.remote = RemoteClient(self.client_cfg["api_base_url"], self.client_cfg.get("ssh_tunnel"))
+        self.launcher = ServerLauncher(self.client_cfg)
         self.resolver = SequenceResolver(self.client_cfg["dataset_root"])
         self.log_path = str((Path(__file__).resolve().parents[1] / "debug_output" / "demo_runtime.log").resolve())
         self.logger = DemoRuntimeLogger(self.log_path)
@@ -277,7 +279,7 @@ class DemoWindow(QMainWindow):
         self.status = QStatusBar()
         self.setStatusBar(self.status)
 
-        self.connect_button.clicked.connect(self.check_server_health)
+        self.connect_button.clicked.connect(self._toggle_connection)
         self.retry_button.clicked.connect(self.check_server_health)
         self.start_button.clicked.connect(self.start_demo)
         self.pause_button.clicked.connect(self.pause_demo)
@@ -958,7 +960,62 @@ class DemoWindow(QMainWindow):
             except Exception:
                 pass
         self.sessions.clear()
+        if hasattr(self, "launcher") and self.launcher is not None:
+            try:
+                self.launcher.stop()
+            except Exception:
+                pass
         event.accept()
+
+    # ------------------------------------------------------------------
+    # one-click server management
+    # ------------------------------------------------------------------
+    def _toggle_connection(self):
+        if self.server_connected:
+            self.launcher.stop()
+            self.server_connected = False
+            self.connect_button.setText("连接服务器")
+            self.server_status.setText(UI_TEXT["server_status_disconnected"])
+            self.hint_label.setText(UI_TEXT["hint_connect_ssh"])
+            self.status.showMessage("服务器已断开")
+        else:
+            self.connect_button.setEnabled(False)
+            self.connect_button.setText("Connecting...")
+            self.status.showMessage(f"Connecting to {self.launcher.target_display()} ...")
+            QApplication.processEvents()
+            try:
+                ok = self.launcher.start()
+            except Exception as exc:
+                ok = False
+                self.logger.log("launcher_start_failed", error=str(exc))
+            if ok:
+                self.server_connected = True
+                self.connect_button.setText("Disconnect")
+                self._update_health_display()
+                self.status.showMessage("Server connected")
+            else:
+                self.server_connected = False
+                self.connect_button.setText("Retry")
+                self.status.showMessage("Connection failed — check that the server is reachable")
+            self.connect_button.setEnabled(True)
+
+    def _update_health_display(self):
+        try:
+            info = self.remote.health()
+            pool = info.get("pool", {})
+            if pool:
+                parts = []
+                for model, p in pool.items():
+                    name = model.split("_")[0].capitalize()
+                    parts.append(f"{name}: {p['ready']} ready + {p['loading']} loading")
+                pool_text = " | ".join(parts)
+                self.server_status.setText(f"Server: Connected  [{pool_text}]")
+            else:
+                self.server_status.setText(UI_TEXT["server_status_connected"])
+            self.hint_label.setText(UI_TEXT["hint_connected"])
+        except Exception:
+            self.server_status.setText(UI_TEXT["server_status_connected"])
+            self.hint_label.setText(UI_TEXT["hint_connected"])
 
     def _update_header_status(self, status_text: str):
         self.status.showMessage(status_text)
