@@ -46,6 +46,14 @@ class ServerLauncher:
     # ------------------------------------------------------------------
     def start(self) -> bool:
         """Start the remote server and SSH tunnel. Return True on success."""
+        # 1. Try tunnel first (server may already be running)
+        if not self._start_tunnel():
+            return False
+        # 2. Check if server is already reachable
+        if self._health_ok():
+            return True
+        # 3. Server not running — launch it
+        self._stop_tunnel()
         if not self._start_server():
             return False
         if not self._start_tunnel():
@@ -75,36 +83,32 @@ class ServerLauncher:
     def _ssh_dest(self) -> str:
         return f"{self.user}@{self.host}"
 
-    def _start_server(self) -> bool:
-        # Kill old server first, then launch new one
-        kill_cmd = (
-            f"/root/miniconda3/bin/python3.8 -c \""
-            f"import os,signal;"
-            f"[os.kill(int(p.split()[1]),signal.SIGKILL) "
-            f"for p in os.popen('ps aux|grep demo_server|grep -v grep').read().strip().split(chr(10)) "
-            f"if p.strip()]\" 2>/dev/null"
+    def _remote(self, cmd: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            self._ssh_flags() + [self._ssh_dest(), cmd],
+            capture_output=True, timeout=30,
         )
-        subprocess.run(
-            self._ssh_flags() + [self._ssh_dest(), kill_cmd],
-            capture_output=True, timeout=15,
+
+    def _start_server(self) -> bool:
+        # Kill any existing server on the remote port
+        self._remote(
+            "pid=$(ps aux | grep demo_server.py | grep -v grep | awk '{print $2}'); "
+            "[ -n \"$pid\" ] && kill -9 $pid 2>/dev/null; "
+            "sleep 2; echo ok"
         )
         time.sleep(2)
 
-        launch_cmd = (
+        # Clear pycache and launch (</dev/null prevents SSH from hanging)
+        self._remote(
             f"cd {self.project_root} && "
-            f"rm -f demo/__pycache__/tracker_runner*.pyc && "
+            f"rm -f demo/__pycache__/tracker_runner*.pyc; "
             f"nohup {self.python} demo/demo_server.py --config {self.config_path} "
-            f"> demo_server.log 2>&1 &"
+            f"> demo_server.log 2>&1 </dev/null &"
         )
-        result = subprocess.run(
-            self._ssh_flags() + [self._ssh_dest(), launch_cmd],
-            capture_output=True, timeout=15,
-        )
-        if result.returncode != 0:
-            return False
+        time.sleep(3)
 
-        # Wait for server to be ready
-        return self._wait_ready(retries=20, delay=3.0)
+        # Poll until healthy (models take ~30s to load)
+        return self._wait_ready(retries=24, delay=2.5)
 
     def _start_tunnel(self) -> bool:
         self._stop_tunnel()
@@ -118,17 +122,10 @@ class ServerLauncher:
         return self._tunnel_proc.poll() is None
 
     def _stop_server(self):
-        kill_cmd = (
-            f"/root/miniconda3/bin/python3.8 -c \""
-            f"import os,signal;"
-            f"[os.kill(int(p.split()[1]),signal.SIGKILL) "
-            f"for p in os.popen('ps aux|grep demo_server|grep -v grep').read().strip().split(chr(10)) "
-            f"if p.strip()]\" 2>/dev/null"
-        )
         try:
-            subprocess.run(
-                self._ssh_flags() + [self._ssh_dest(), kill_cmd],
-                capture_output=True, timeout=15,
+            self._remote(
+                "pid=$(ps aux | grep demo_server.py | grep -v grep | awk '{print $2}'); "
+                "[ -n \"$pid\" ] && kill -9 $pid 2>/dev/null; echo ok"
             )
         except Exception:
             pass
@@ -142,17 +139,20 @@ class ServerLauncher:
                 self._tunnel_proc.kill()
             self._tunnel_proc = None
 
-    def _wait_ready(self, retries: int = 20, delay: float = 3.0) -> bool:
+    def _health_ok(self) -> bool:
         import urllib.request, json
-        url = f"http://127.0.0.1:{self.local_port}/health"
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{self.local_port}/health", method="GET"
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                return json.loads(resp.read().decode("utf-8")).get("ok", False)
+        except Exception:
+            return False
+
+    def _wait_ready(self, retries: int = 24, delay: float = 2.5) -> bool:
         for _ in range(retries):
-            try:
-                req = urllib.request.Request(url, method="GET")
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    if data.get("ok"):
-                        return True
-            except Exception:
-                pass
+            if self._health_ok():
+                return True
             time.sleep(delay)
         return False
