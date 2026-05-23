@@ -578,6 +578,7 @@ class DemoWindow(QMainWindow):
         self.startup_worker = None
 
     def _handle_batch_ready(self, model_key: str, start_frame: int, results: list):
+        limit = self.sequence.frame_count if self.sequence is not None else 999999
         target_buffer = self.result_buffer_full if model_key == "full_gafm" else self.result_buffer_baseline
         for item in results:
             target_buffer[item["frame_idx"]] = item
@@ -587,6 +588,18 @@ class DemoWindow(QMainWindow):
                 self.next_fetch_frame_full = max(self.next_fetch_frame_full, next_frame)
             else:
                 self.next_fetch_frame_baseline = max(self.next_fetch_frame_baseline, next_frame)
+        elif start_frame >= limit:
+            # Server returned 0 results and we are past end-of-sequence: stop requesting
+            self.logger.log(
+                "batch_eos",
+                model=model_key,
+                start_frame=start_frame,
+                frame_count=limit,
+            )
+            if model_key == "full_gafm":
+                self.next_fetch_frame_full = limit
+            else:
+                self.next_fetch_frame_baseline = limit
         self.logger.log(
             "batch_received",
             model=model_key,
@@ -640,13 +653,17 @@ class DemoWindow(QMainWindow):
             self._update_header_status("Running")
 
     def _maybe_request_more_batches(self):
+        limit = self.sequence.frame_count if self.sequence is not None else 999999
         full_available = len([idx for idx in self.result_buffer_full if idx >= self.next_display_frame])
-        if full_available < self.buffer_low_watermark and "full_gafm" in self.sessions and "full_gafm" not in self.fetch_workers:
+        if (full_available < self.buffer_low_watermark and "full_gafm" in self.sessions
+                and "full_gafm" not in self.fetch_workers
+                and self.next_fetch_frame_full < limit):
             self.logger.log("buffer_refill_needed", model_key="full_gafm", available_frames=full_available)
             self._start_batch_fetch_worker("full_gafm", self.sessions["full_gafm"], self.next_fetch_frame_full)
         if self.compare_requested and not self.baseline_failed and "baseline" in self.sessions:
             base_available = len([idx for idx in self.result_buffer_baseline if idx >= self.next_display_frame])
-            if base_available < self.buffer_low_watermark and "baseline" not in self.fetch_workers:
+            if (base_available < self.buffer_low_watermark and "baseline" not in self.fetch_workers
+                    and self.next_fetch_frame_baseline < limit):
                 self.logger.log("buffer_refill_needed", model_key="baseline", available_frames=base_available)
                 self._start_batch_fetch_worker("baseline", self.sessions["baseline"], self.next_fetch_frame_baseline)
 
