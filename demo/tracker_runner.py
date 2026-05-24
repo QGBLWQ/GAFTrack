@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import os, time, threading
+import os, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, Any, List
@@ -28,53 +28,41 @@ class TrackerRunner:
         self.params = params
         self.sequence = None
         self._frames = None
-        self._results = None
-        self._track_lock = threading.Lock()
 
     def initialize(self, sequence, init_bbox):
         self.sequence = sequence
         self._preload_frames()
-        n = sequence.frame_count
-        self._results = [None] * n
         frame = self._build_frame(0, 0)
         info = {'init_bbox': init_bbox, 'seq_name': sequence.seq_name}
         out = self.tracker.initialize(frame, info) or {}
-        t = threading.Thread(target=self._bg_precompute, daemon=True)
-        t.start()
         return {
             'ok': True,
-            'frame_count': n,
+            'frame_count': sequence.frame_count,
             'init_bbox': init_bbox,
             'all_boxes': out.get('all_boxes'),
         }
 
     def track(self, frame_idx):
-        while self._results[frame_idx] is None:
-            time.sleep(0.0005)
-        return self._results[frame_idx]
-
-    def _bg_precompute(self):
-        n = self.sequence.frame_count
-        for i in range(1, n):
-            frame = self._build_frame(i - 1, i)
-            with self._track_lock:
-                out = self.tracker.track(frame, info={})
-            self._results[i] = {
-                'bbox': [float(v) for v in out['target_bbox']],
-                'best_score': float(out.get('best_score', 0.0)),
-                'gate_weights': out.get('gate_weights'),
-            }
+        if self.sequence is None:
+            raise RuntimeError('Session not initialized')
+        if frame_idx <= 0:
+            raise ValueError('frame_idx must be >= 1')
+        if frame_idx >= self.sequence.frame_count:
+            raise IndexError('frame_idx %d out of range' % frame_idx)
+        frame = self._build_frame(frame_idx - 1, frame_idx)
+        out = self.tracker.track(frame, info={})
+        return {
+            'bbox': [float(v) for v in out['target_bbox']],
+            'best_score': float(out.get('best_score', 0.0)),
+            'gate_weights': out.get('gate_weights'),
+        }
 
     def _preload_frames(self):
         seq = self.sequence
-        t0 = time.perf_counter()
         pairs = list(zip(seq.visible_frames, seq.infrared_frames))
         with ThreadPoolExecutor(max_workers=4) as pool:
             frames = list(pool.map(lambda p: _load_one_frame(p[0], p[1]), pairs))
         self._frames = frames
-        elapsed = (time.perf_counter() - t0) * 1000
-        mem_mb = sum(arr.nbytes for arr in frames) / 1024 / 1024
-        print('[preload] %s: %d frames, %.0fMB in %.0fms' % (seq.seq_name, len(frames), mem_mb, elapsed))
 
     def _build_frame(self, prev_idx, curr_idx):
         if self._frames is not None:

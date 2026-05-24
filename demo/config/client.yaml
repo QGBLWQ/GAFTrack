@@ -11,7 +11,7 @@ client:
   font_scale: "large"
   playback_interval_ms: 40
   health_check_interval_ms: 3000
-  display_fps: 15
+  display_fps: 12
   difference_iou_threshold: 0.2
   initial_buffer_seconds: 0.8
   batch_size: 12
