@@ -228,13 +228,15 @@ class DemoWindow(QMainWindow):
         self.curve_checkbox.setChecked(bool(self.client_cfg["show_gate_curve"]))
         self.score_checkbox = QCheckBox(UI_TEXT["score_checkbox"])
         self.score_checkbox.setChecked(bool(self.client_cfg.get("show_score_trend", True)))
+        self.cache_checkbox = QCheckBox("本地缓存")
+        self.cache_checkbox.setToolTip("Dataset init时使用预计算结果，无需GPU服务器")
         for widget in [
             QLabel(UI_TEXT["sequence_label"]), self.sequence_combo,
             QLabel("初始化模式"), self.init_mode_combo,
             self.connect_button, self.retry_button,
             self.start_button, self.pause_button, self.reset_button,
             self.compare_checkbox, self.gate_checkbox, self.curve_checkbox,
-            self.score_checkbox,
+            self.score_checkbox, self.cache_checkbox,
         ]:
             controls.addWidget(widget)
         controls.addStretch(1)
@@ -287,6 +289,8 @@ class DemoWindow(QMainWindow):
         self.compare_checkbox.toggled.connect(self._sync_compare_visibility)
         self.curve_checkbox.toggled.connect(self._sync_curve_visibility)
         self.score_checkbox.toggled.connect(self._sync_score_trend_visibility)
+        self.cache_checkbox.toggled.connect(self._toggle_cache_mode)
+        self.init_mode_combo.currentIndexChanged.connect(self._sync_cache_checkbox)
         self.timeline.scrub_started.connect(self._handle_timeline_scrub_started)
         self.timeline.preview_requested.connect(self._handle_timeline_preview)
         self.timeline.seek_committed.connect(self._handle_timeline_seek)
@@ -479,7 +483,7 @@ class DemoWindow(QMainWindow):
 
     def _start_startup_worker(self, seq_name: str, bbox):
         self.startup_worker = StartupWorker(
-            self.client_cfg["api_base_url"],
+            self.remote.api_base_url,
             seq_name,
             bbox,
             self.compare_requested,
@@ -497,7 +501,7 @@ class DemoWindow(QMainWindow):
         if model_key in self.fetch_workers:
             return
         worker = BatchFetchWorker(
-            self.client_cfg["api_base_url"],
+            self.remote.api_base_url,
             session_id,
             start_frame,
             self.batch_size,
@@ -981,6 +985,29 @@ class DemoWindow(QMainWindow):
 
     def _sync_score_trend_visibility(self, enabled: bool):
         self.score_trend.setVisible(enabled)
+
+    # ------------------------------------------------------------------
+    # local cache mode
+    # ------------------------------------------------------------------
+    _cache_base_url = "http://127.0.0.1:8011"
+    _remote_base_url = "http://127.0.0.1:8010"
+
+    def _toggle_cache_mode(self, enabled: bool):
+        if enabled:
+            self.remote.api_base_url = self._cache_base_url
+            self.server_status.setText("Server: Local Cache (precomputed)")
+            self.hint_label.setText("Local cache mode — no GPU needed")
+        else:
+            self.remote.api_base_url = self._remote_base_url
+            self.server_status.setText(UI_TEXT["server_status_unknown"])
+            self.hint_label.setText(UI_TEXT["hint_connect_ssh"])
+
+    def _sync_cache_checkbox(self):
+        if self._selected_init_mode() == INIT_MODE_MANUAL:
+            self.cache_checkbox.setChecked(False)
+            self.cache_checkbox.setEnabled(False)
+        else:
+            self.cache_checkbox.setEnabled(True)
 
     def _set_start_controls_enabled(self, enabled: bool):
         self.start_button.setEnabled(enabled)
